@@ -191,7 +191,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let reload_bus = reload_bus.clone();
                 let reload_filter = reload_filter.clone();
                 async move {
-                    reload_filter.set_level(settings.get_observability().get_level().into());
+                    settings.get_observability().apply_filter(&reload_filter);
 
                     if let Err(err) = reload_bus.update_config(Arc::new(new_config)).await {
                         warn!("Can't notify processors of configuration reload: {err}");
