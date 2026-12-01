@@ -69,6 +69,14 @@ observability:
 
 If both _traces_ and _logs_ are configured, only the _traces_ configuration will be applied.
 
+OpenTelemetry internal logs (`opentelemetry`, `opentelemetry_sdk`, `opentelemetry-otlp`) are limited to `warn` by default.
+To get them at the configured level, set `enable_otel_logs`:
+```yaml
+observability:
+  level: debug
+  enable_otel_logs: true
+```
+
 ### OpenTelemetry
 
 #### gRPC

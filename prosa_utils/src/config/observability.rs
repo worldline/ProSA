@@ -461,6 +461,9 @@ pub struct Observability {
     /// Global level for observability
     #[serde(default)]
     level: TelemetryLevel,
+    /// Enable OpenTelemetry internal logs below `WARN` (`opentelemetry`, `opentelemetry_sdk`, `opentelemetry-otlp`)
+    #[serde(default)]
+    enable_otel_logs: bool,
     /// Shared HTTP endpoint for health probes and Prometheus metrics.
     #[cfg(feature = "config-observability-prometheus")]
     endpoint: Option<String>,
@@ -505,6 +508,7 @@ impl Observability {
         Observability {
             attributes: HashMap::new(),
             level,
+            enable_otel_logs: false,
             #[cfg(feature = "config-observability-prometheus")]
             endpoint: None,
             health: HealthCheckCfg::default(),
@@ -719,9 +723,23 @@ impl Observability {
         }
     }
 
+    /// Method to apply the observability levels to the telemetry filter (on init and on configuration reload)
+    pub fn apply_filter(&self, filter: &TelemetryFilter) {
+        let level = filter::LevelFilter::from(self.level);
+        let otel_level = filter::LevelFilter::WARN.min(level);
+        for target in ["opentelemetry", "opentelemetry_sdk", "opentelemetry-otlp"] {
+            if self.enable_otel_logs {
+                filter.remove_proc_filter(target);
+            } else {
+                filter.add_proc_filter(target.to_string(), otel_level);
+            }
+        }
+        filter.set_level(level);
+    }
+
     /// Method to init `tracing`
     pub fn tracing_init(&self, filter: &TelemetryFilter) -> Result<(), TryInitError> {
-        filter.set_level(self.level.into());
+        self.apply_filter(filter);
         let subscriber = tracing_subscriber::registry().with(filter::LevelFilter::TRACE);
 
         if let Some(traces) = &self.traces {
@@ -776,6 +794,7 @@ impl Default for Observability {
         Self {
             attributes: HashMap::new(),
             level: TelemetryLevel::default(),
+            enable_otel_logs: false,
             #[cfg(feature = "config-observability-prometheus")]
             endpoint: None,
             health: HealthCheckCfg::default(),

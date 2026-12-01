@@ -222,6 +222,13 @@ impl TelemetryFilter {
         }
     }
 
+    /// Method to remove the filter of a specific processor
+    pub fn remove_proc_filter(&self, proc_name: &str) {
+        if let Ok(mut inner) = self.inner.write() {
+            inner.proc_levels.remove(proc_name);
+        }
+    }
+
     fn is_enabled(&self, metadata: &Metadata<'_>) -> bool {
         let Ok(inner) = self.inner.read() else {
             return false;
