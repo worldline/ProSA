@@ -463,10 +463,8 @@ pub trait SslContextBuild: Clone + Send + Sync + 'static {
 pub enum CertificateKind {
     /// Certificate presented to the peer
     Certificate,
-    /// Certificate signed by a server that has none to present
+    /// Certificate presented to the peer, issued by itself
     SelfSigned,
-    /// Intermediate certificate sent along with the presented one
-    Chain,
     /// Trusted certificate of a configured store
     Store,
 }
@@ -477,7 +475,6 @@ impl CertificateKind {
         match self {
             CertificateKind::Certificate => "certificate",
             CertificateKind::SelfSigned => "self_signed",
-            CertificateKind::Chain => "chain",
             CertificateKind::Store => "store",
         }
     }
@@ -488,44 +485,14 @@ impl CertificateKind {
 pub struct CertificateInfo {
     /// Role of the certificate
     pub kind: CertificateKind,
-    /// Subject name entries, as `("CN", "prosa.example.com")`
-    pub subject: Vec<(String, String)>,
-    /// Issuer name entries, as `("CN", "Worldline CA")`
-    pub issuer: Vec<(String, String)>,
+    /// Subject name, as `C=FR, O=Worldline, CN=prosa.example.com`
+    pub subject: String,
+    /// Issuer name, as `C=FR, O=Worldline, CN=Worldline CA`
+    pub issuer: String,
     /// Serial number in hexadecimal
     pub serial: String,
-    /// Public key algorithm, as `RSA-2048` or `ECDSA-prime256v1`
-    pub encryption: String,
     /// Expiration date in Unix seconds
     pub not_after: i64,
-}
-
-#[cfg(feature = "config-observability")]
-impl CertificateInfo {
-    /// Metric attributes of the certificate, loaded by the context `name`
-    pub fn attributes(&self, name: &str) -> Vec<opentelemetry::KeyValue> {
-        let mut attributes = vec![
-            opentelemetry::KeyValue::new("type", self.kind.as_str()),
-            opentelemetry::KeyValue::new("name", name.to_string()),
-            opentelemetry::KeyValue::new("serial", self.serial.clone()),
-            opentelemetry::KeyValue::new("encryption", self.encryption.clone()),
-        ];
-        // The issuer of a self signed certificate is its subject
-        let issuer: &[_] = if self.issuer == self.subject {
-            &[]
-        } else {
-            &self.issuer
-        };
-        for (prefix, entries) in [("subject", self.subject.as_slice()), ("issuer", issuer)] {
-            attributes.extend(entries.iter().map(|(key, value)| {
-                opentelemetry::KeyValue::new(
-                    format!("{prefix}_{}", key.to_lowercase()),
-                    value.clone(),
-                )
-            }));
-        }
-        attributes
-    }
 }
 
 #[cfg(feature = "config-openssl")]

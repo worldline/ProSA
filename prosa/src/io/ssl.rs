@@ -13,7 +13,7 @@ use std::{
 
 use crate::otel::{KeyValue, metrics::AsyncInstrument};
 use openssl::ssl::{SslAcceptor, SslConnector};
-use prosa_utils::config::ssl::{SslConfig, SslContextBuild};
+use prosa_utils::config::ssl::{CertificateInfo, SslConfig, SslContextBuild};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::TcpStream,
@@ -27,23 +27,30 @@ use super::{
     stream::{Stream, TargetSetting},
 };
 
-/// Expiration date and attributes of a loaded certificate
-type LoadedCertificate = (i64, Vec<KeyValue>);
-
-/// Certificates loaded by every [`SslContextCache`], by cache id
-static LOADED_CERTIFICATES: Mutex<BTreeMap<u64, Vec<LoadedCertificate>>> =
+/// Name and certificates of every [`SslContextCache`], by cache id
+static LOADED_CERTIFICATES: Mutex<BTreeMap<u64, (String, Vec<CertificateInfo>)>> =
     Mutex::new(BTreeMap::new());
 static NEXT_CACHE_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Observe the expiration date of every certificate loaded in an SSL context
 pub(crate) fn observe_certificates(observer: &dyn AsyncInstrument<i64>) {
-    for (not_after, attributes) in LOADED_CERTIFICATES
+    for (name, certificates) in LOADED_CERTIFICATES
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .values()
-        .flatten()
     {
-        observer.observe(*not_after, attributes);
+        for cert in certificates {
+            observer.observe(
+                cert.not_after,
+                &[
+                    KeyValue::new("type", cert.kind.as_str()),
+                    KeyValue::new("name", name.clone()),
+                    KeyValue::new("subject", cert.subject.clone()),
+                    KeyValue::new("issuer", cert.issuer.clone()),
+                    KeyValue::new("serial", cert.serial.clone()),
+                ],
+            );
+        }
     }
 }
 
@@ -91,16 +98,12 @@ impl<C: SslContextBuild> SslContextCache<C> {
 
     /// Keep the context, and the certificates it loaded for the metrics
     pub(crate) fn store(&self, context: C, generation: u64, config: &SslConfig, name: &str) {
-        let certificates = context
-            .certificates(config)
-            .into_iter()
-            .map(|cert| (cert.not_after, cert.attributes(name)))
-            .collect();
+        let certificates = context.certificates(config);
         *self.context.write().unwrap_or_else(PoisonError::into_inner) = Some((context, generation));
         LOADED_CERTIFICATES
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(self.id, certificates);
+            .insert(self.id, (name.to_string(), certificates));
     }
 
     /// Context to connect with now.
@@ -481,33 +484,15 @@ mod tests {
         ListenerSetting,
         tests::{peer_certificate, served_certificate, unique_test_path, write_certificate},
     };
-    use prosa_utils::config::ssl::SslConfigContext as _;
+    use prosa_utils::config::ssl::{CertificateKind, SslConfigContext as _};
 
-    /// Type, name and serial of the certificates a cache registered for the metrics
-    fn registered<C>(cache: &SslContextCache<C>) -> Option<Vec<(String, String, String)>> {
-        let attribute = |attributes: &[KeyValue], key: &str| {
-            attributes
-                .iter()
-                .find(|kv| kv.key.as_str() == key)
-                .map(|kv| kv.value.to_string())
-                .unwrap_or_default()
-        };
+    /// Name and certificates a cache registered for the metrics
+    fn registered<C>(cache: &SslContextCache<C>) -> Option<(String, Vec<CertificateInfo>)> {
         LOADED_CERTIFICATES
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&cache.id)
-            .map(|certificates| {
-                certificates
-                    .iter()
-                    .map(|(_, attributes)| {
-                        (
-                            attribute(attributes, "type"),
-                            attribute(attributes, "name"),
-                            attribute(attributes, "serial"),
-                        )
-                    })
-                    .collect()
-            })
+            .cloned()
     }
 
     #[test]
@@ -605,9 +590,9 @@ mod tests {
         let certificate = accept().await?;
         assert_eq!(served(), certificate);
         let first = registered();
-        assert_eq!(1, first.len());
-        assert_eq!("certificate", first[0].0);
-        assert_eq!("https://localhost:0/", first[0].1);
+        assert_eq!("https://localhost:0/", first.0);
+        assert_eq!(1, first.1.len());
+        assert_eq!(CertificateKind::SelfSigned, first.1[0].kind);
 
         // Served straight away from the current context, and built again in the background for
         // the next clients
@@ -649,9 +634,9 @@ mod tests {
         let acceptor = SslConfig::default().init_tls_server_context(None)?.build();
         let handshaker = SslHandshaker::new(acceptor, None);
         assert_eq!(
-            Some(vec!["self_signed".to_string()]),
+            Some(vec![CertificateKind::SelfSigned]),
             registered(&handshaker.acceptor)
-                .map(|certificates| certificates.into_iter().map(|(kind, ..)| kind).collect())
+                .map(|(_, certificates)| certificates.iter().map(|cert| cert.kind).collect())
         );
         let certificate = handshaker
             .acceptor()
@@ -753,8 +738,9 @@ mod tests {
         assert!(
             registered(&target.ssl_context)
                 .expect("The target should register its certificates")
+                .1
                 .iter()
-                .all(|(kind, ..)| kind == "store")
+                .all(|cert| cert.kind == CertificateKind::Store)
         );
 
         // Built again once the trusted certificate is renewed, for the clones too

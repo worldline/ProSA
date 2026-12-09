@@ -12,7 +12,6 @@ use std::{
     net::IpAddr,
     num::TryFromIntError,
     ops::DerefMut,
-    sync::OnceLock,
     time,
 };
 
@@ -21,16 +20,15 @@ use openssl::{
     asn1::{Asn1Integer, Asn1Time},
     bn::{BigNum, MsbOption},
     ec::{Asn1Flag, EcGroup, EcKey},
-    ex_data::Index,
     hash::MessageDigest,
     nid::Nid,
-    pkey::{Id, PKey},
+    pkey::PKey,
     ssl::{
-        AlpnError, SslAcceptor, SslAcceptorBuilder, SslConnectorBuilder, SslContext,
-        SslContextBuilder, SslContextRef, SslFiletype, SslMethod, SslVerifyMode,
+        AlpnError, SslAcceptor, SslAcceptorBuilder, SslConnectorBuilder, SslContextBuilder,
+        SslContextRef, SslFiletype, SslMethod, SslVerifyMode,
     },
     x509::{
-        X509, X509NameBuilder, X509NameRef, X509Ref,
+        X509, X509NameBuilder, X509NameRef, X509Ref, X509VerifyResult,
         extension::SubjectAlternativeName,
         store::{X509Store, X509StoreBuilder},
     },
@@ -215,12 +213,6 @@ impl SslStore<X509, X509Store> for Store {
     }
 }
 
-/// Index of the marker set on a context once a certificate is added to its extra chain
-fn extra_chain_index() -> Option<Index<SslContext, ()>> {
-    static INDEX: OnceLock<Option<Index<SslContext, ()>>> = OnceLock::new();
-    *INDEX.get_or_init(|| SslContext::new_ex_index().ok())
-}
-
 /// Method to init an SSL context for a socket
 pub(crate) fn init_openssl_context<B>(
     config: &SslConfig,
@@ -248,9 +240,6 @@ where
                 if let Some(ca) = pkcs12.ca {
                     for cert in ca {
                         context_builder.add_extra_chain_cert(cert)?;
-                        if let Some(index) = extra_chain_index() {
-                            context_builder.set_ex_data(index, ());
-                        }
                     }
                 }
             }
@@ -277,7 +266,7 @@ where
             Err(io) => return Err(ConfigError::IoFile(key_path.to_string(), io)),
         }
     } else if is_server {
-        let mut group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)?;
+        let mut group = EcGroup::from_curve_name(Nid::SECP384R1)?;
         group.set_asn1_flag(Asn1Flag::NAMED_CURVE);
         let pkey = PKey::from_ec_key(EcKey::generate(&group)?)?;
         context_builder.set_private_key(&pkey)?;
@@ -336,7 +325,7 @@ where
             }
         }
 
-        cert.sign(&pkey, MessageDigest::sha256())?;
+        cert.sign(&pkey, MessageDigest::sha384())?;
         let cert_x509 = cert.build();
 
         // Write out the certificate if a path for it is specify
@@ -494,57 +483,49 @@ impl SslConfigContext<SslConnectorBuilder, SslAcceptorBuilder> for SslConfig {
     }
 }
 
-/// Method to list the entries of an X509 name as `(short name, value)`, the values of a repeated
-/// name joined. Entries of unknown names are left out
-fn x509_name(name: &X509NameRef) -> Vec<(String, String)> {
-    let mut entries: Vec<(String, String)> = Vec::new();
-    for entry in name.entries() {
-        let nid = entry.object().nid();
-        let Some(key) = (nid != Nid::UNDEF).then(|| nid.short_name().ok()).flatten() else {
-            continue;
-        };
-        let value = entry.data().to_string().unwrap_or_else(|_| "?".to_string());
-        match entries.iter_mut().find(|(k, _)| k == key) {
-            Some((_, values)) => {
-                values.push_str(", ");
-                values.push_str(&value);
-            }
-            None => entries.push((key.to_string(), value)),
-        }
-    }
-    entries
+/// Method to write an X509 name (certificate subject or issuer) on one line, used as a metric
+/// attribute.
+///
+/// Every entry is written as `<short name>=<value>`, in the order of the certificate, separated by
+/// `, `. A repeated entry (several `OU` for example) is written once per value. The name:
+///
+/// ```text
+/// C  = FR
+/// O  = Worldline
+/// OU = ProSA
+/// CN = prosa.worldline.com
+/// ```
+///
+/// is written `C=FR, O=Worldline, OU=ProSA, CN=prosa.worldline.com`.
+///
+/// An entry unknown to OpenSSL is keyed by its dotted OID (`1.2.3.4=value`), and a value that can't
+/// be converted to UTF-8 is written from its raw bytes, invalid sequences replaced by `�`.
+/// Values are not escaped, so a `,` or `=` in a value is written as is.
+fn x509_name(name: &X509NameRef) -> String {
+    name.entries()
+        .map(|entry| {
+            let object = entry.object();
+            let key = object
+                .nid()
+                .short_name()
+                .map_or_else(|_| object.to_string(), String::from);
+            let value = entry
+                .data()
+                .to_string()
+                .unwrap_or_else(|_| String::from_utf8_lossy(entry.data().as_slice()).into_owned());
+            format!("{key}={value}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
-/// Method to name the public key algorithm of a certificate, as `RSA-2048` or `ECDSA-prime256v1`
-fn key_encryption(cert: &X509Ref) -> String {
-    let Ok(key) = cert.public_key() else {
-        return "?".to_string();
-    };
-    match key.id() {
-        Id::RSA => format!("RSA-{}", key.bits()),
-        Id::EC => format!(
-            "ECDSA-{}",
-            key.ec_key()
-                .ok()
-                .and_then(|ec| ec.group().curve_name())
-                .and_then(|nid| nid.short_name().ok())
-                .unwrap_or("?")
-        ),
-        id => Nid::from_raw(id.as_raw())
-            .short_name()
-            .unwrap_or("?")
-            .to_string(),
-    }
-}
-
-/// Method to describe a certificate, [`None`] if one of its fields can't be read
+/// Method to describe a certificate, [`None`] if its expiration date or serial can't be read
 fn certificate_info(kind: CertificateKind, cert: &X509Ref) -> Option<CertificateInfo> {
     let not_after = Asn1Time::from_unix(0).ok()?.diff(cert.not_after()).ok()?;
     Some(CertificateInfo {
         kind,
         subject: x509_name(cert.subject_name()),
         issuer: x509_name(cert.issuer_name()),
-        encryption: key_encryption(cert),
         serial: cert
             .serial_number()
             .to_bn()
@@ -556,32 +537,20 @@ fn certificate_info(kind: CertificateKind, cert: &X509Ref) -> Option<Certificate
     })
 }
 
-/// Method to describe the certificates of a context: the presented one, its chain, and the CAs of
-/// a configured store. The system store is left out
+/// Method to describe the certificates of a context: the presented one and the CAs of a
+/// configured store. The system store is left out
 fn context_certificates(
     context: &SslContextRef,
-    config: &SslConfig,
-    is_server: bool,
+    #[cfg_attr(not(ossl300), allow(unused_variables))] config: &SslConfig,
 ) -> Vec<CertificateInfo> {
     let mut certificates = Vec::new();
     if let Some(cert) = context.certificate() {
-        // Same condition as the self signed certificate of `init_openssl_context`
-        let kind = if is_server && config.pkcs12.is_none() && config.key.is_none() {
+        let kind = if cert.issued(cert) == X509VerifyResult::OK {
             CertificateKind::SelfSigned
         } else {
             CertificateKind::Certificate
         };
         certificates.extend(certificate_info(kind, cert));
-    }
-
-    // OpenSSL has no chain until a certificate is added to it
-    if extra_chain_index().is_some_and(|index| context.ex_data(index).is_some()) {
-        certificates.extend(
-            context
-                .extra_chain_certs()
-                .iter()
-                .filter_map(|cert| certificate_info(CertificateKind::Chain, cert)),
-        );
     }
 
     #[cfg(ossl300)]
@@ -605,7 +574,7 @@ impl SslContextBuild for openssl::ssl::SslConnector {
     }
 
     fn certificates(&self, config: &SslConfig) -> Vec<CertificateInfo> {
-        context_certificates(self.context(), config, false)
+        context_certificates(self.context(), config)
     }
 }
 
@@ -618,7 +587,7 @@ impl SslContextBuild for openssl::ssl::SslAcceptor {
     }
 
     fn certificates(&self, config: &SslConfig) -> Vec<CertificateInfo> {
-        context_certificates(self.context(), config, true)
+        context_certificates(self.context(), config)
     }
 }
 
@@ -719,17 +688,59 @@ tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
         let certificates = acceptor.certificates(&config);
         assert_eq!(1, certificates.len());
         assert_eq!(CertificateKind::SelfSigned, certificates[0].kind);
-        assert_eq!(
-            Some(&("CN".to_string(), "ProSA".to_string())),
-            certificates[0].subject.last()
-        );
+        assert!(certificates[0].subject.ends_with("CN=ProSA"));
         assert_eq!(certificates[0].subject, certificates[0].issuer);
-        assert_eq!("ECDSA-prime256v1", certificates[0].encryption);
         assert!((certificates[0].not_after - (now + 1461 * 86400)).abs() < 60);
 
         // No certificate presented by a client without one, nor its implicit system store
         let connector = <openssl::ssl::SslConnector as SslContextBuild>::build(&config, None)?;
         assert!(connector.certificates(&config).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn describes_issued_certificate() -> Result<(), Box<dyn std::error::Error>> {
+        let ca = SslConfig::default().init_tls_server_context(None)?.build();
+        let ca_cert = ca.context().certificate().expect("CA certificate");
+        let ca_key = ca.context().private_key().expect("CA key");
+
+        let group = EcGroup::from_curve_name(Nid::SECP384R1)?;
+        let key = PKey::from_ec_key(EcKey::generate(&group)?)?;
+        let serial = Asn1Integer::from_bn(BigNum::from_u32(0x3D65CDB0)?.as_ref())?;
+        let not_after = Asn1Time::from_unix(1_919_260_479)?;
+        let mut subject = X509NameBuilder::new()?;
+        for (field, value) in [
+            ("C", "FR"),
+            ("O", "Worldline"),
+            ("OU", "ProSA"),
+            ("CN", "prosa.worldline.com"),
+        ] {
+            subject.append_entry_by_text(field, value)?;
+        }
+        let mut cert = X509::builder()?;
+        cert.set_version(2)?;
+        cert.set_serial_number(&serial)?;
+        cert.set_pubkey(&key)?;
+        cert.set_subject_name(&subject.build())?;
+        cert.set_issuer_name(ca_cert.subject_name())?;
+        cert.set_not_after(&not_after)?;
+        cert.sign(ca_key, MessageDigest::sha384())?;
+
+        let mut acceptor = SslAcceptor::mozilla_modern(SslMethod::tls_server())?;
+        acceptor.set_certificate(&cert.build())?;
+        acceptor.set_private_key(&key)?;
+        let certificates = acceptor.build().certificates(&SslConfig::default());
+
+        assert_eq!(
+            vec![CertificateInfo {
+                kind: CertificateKind::Certificate,
+                subject: "C=FR, O=Worldline, OU=ProSA, CN=prosa.worldline.com".to_string(),
+                issuer: x509_name(ca_cert.subject_name()),
+                serial: "3D65CDB0".to_string(),
+                not_after: 1_919_260_479,
+            }],
+            certificates
+        );
         Ok(())
     }
 
@@ -774,7 +785,7 @@ tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
         let certificates = acceptor.certificates(&config);
         fs::remove_dir_all(dir)?;
 
-        assert_eq!(CertificateKind::Certificate, certificates[0].kind);
+        assert_eq!(CertificateKind::SelfSigned, certificates[0].kind);
         #[cfg(ossl300)]
         {
             assert_eq!(2, certificates.len());
