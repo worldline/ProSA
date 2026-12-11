@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-82a934a1.js";
+            window.path_to_searchindex_js = "searchindex-8a82d133.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fd5e9555.js"></script>
@@ -276,6 +276,15 @@ You can set them up individually or use <a href="https://forge.puppet.com/module
 </code></pre>
 <p>Since processors have different configurations, <code>proc_settings</code> is provided as a <code>Hash</code> to accommodate all necessary configuration options.
 To determine which configurations to specify, refer to the documentation for the corresponding processor.</p>
+<h3 id="tasks"><a class="header" href="#tasks">Tasks</a></h3>
+<p>The module provides <a href="https://www.puppet.com/docs/bolt/latest/bolt.html">Bolt</a> tasks to query ProSA instances:</p>
+<ul>
+<li><code>prosa::version</code>: returns the versions of ProSA and its processors.</li>
+<li><code>prosa::status</code>: returns the readiness of ProSA from the <code>prosa_ready</code> metric, and fails if ProSA is not ready.
+It requires the monitoring script, deployed when a local Prometheus endpoint is configured in <code>observability</code>.</li>
+</ul>
+<pre><code class="language-shell">bolt task run prosa::status --targets &lt;targets&gt;
+</code></pre>
 <h2 id="reference"><a class="header" href="#reference">Reference</a></h2>
 <p>For information on classes, types and functions see the <a href="./REFERENCE.html">REFERENCE.md</a></p>
 <h2 id="limitations"><a class="header" href="#limitations">Limitations</a></h2>

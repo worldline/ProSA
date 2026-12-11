@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "light";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-82a934a1.js";
+            window.path_to_searchindex_js = "searchindex-8a82d133.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-fd5e9555.js"></script>
@@ -234,6 +234,12 @@ You can also configure your processor to act as a server that exposes those metr
       level: debug
 </code></pre>
 <p>If both <em>traces</em> and <em>logs</em> are configured, only the <em>traces</em> configuration will be applied.</p>
+<p>OpenTelemetry internal logs (<code>opentelemetry</code>, <code>opentelemetry_sdk</code>, <code>opentelemetry-otlp</code>) are limited to <code>warn</code> by default.
+To get them at the configured level, set <code>enable_otel_logs</code>:</p>
+<pre><code class="language-yaml">observability:
+  level: debug
+  enable_otel_logs: true
+</code></pre>
 <h3 id="opentelemetry"><a class="header" href="#opentelemetry">OpenTelemetry</a></h3>
 <h4 id="grpc"><a class="header" href="#grpc">gRPC</a></h4>
 <p>You can also push your telemetry to a gRPC OpenTelemetry collector:</p>
@@ -392,6 +398,19 @@ readinessProbe:
 </code></pre>
 <p>See the <a href="https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/">Kubernetes probe documentation</a>
 for deployment-specific timing and failure thresholds.</p>
+<h3 id="ssl-certificates"><a class="header" href="#ssl-certificates">SSL certificates</a></h3>
+<p>With the <code>openssl</code> feature, the <code>prosa_ssl_certificates</code> gauge exposes every certificate loaded by the SSL listeners and targets. Its value is the certificate expiration date (<code>notAfter</code>) in Unix seconds.
+A series is exported per certificate, with these attributes:</p>
+<ul>
+<li><code>type</code>: <code>certificate</code> for the certificate presented to the peer, <code>self_signed</code> when that certificate is issued by itself (as the one a listener signs when it has none configured), and <code>store</code> for the trusted certificates of a <code>store</code> path or inline <code>certs</code> (the system store is not exported).</li>
+<li><code>name</code>: the URL of the listener or the target, with its credentials masked.</li>
+<li><code>subject</code> and <code>issuer</code>: the certificate subject and issuer names, as <code>C=FR, O=Worldline, CN=prosa.worldline.com</code>.</li>
+<li><code>serial</code>: the certificate serial number in hexadecimal.</li>
+</ul>
+<p>Certificates read again from their files replace the previous ones in the gauge, so the series follow certificate rotations.
+To alert 30 days before a certificate expires:</p>
+<pre><code class="language-promql">prosa_ssl_certificates{type!="self_signed"} - time() &lt; 30 * 24 * 3600
+</code></pre>
 
                     </main>
 
