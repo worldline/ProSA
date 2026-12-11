@@ -25,10 +25,10 @@ use openssl::{
     pkey::PKey,
     ssl::{
         AlpnError, SslAcceptor, SslAcceptorBuilder, SslConnectorBuilder, SslContextBuilder,
-        SslFiletype, SslMethod, SslVerifyMode,
+        SslContextRef, SslFiletype, SslMethod, SslVerifyMode,
     },
     x509::{
-        X509, X509NameBuilder,
+        X509, X509NameBuilder, X509NameRef, X509Ref, X509VerifyResult,
         extension::SubjectAlternativeName,
         store::{X509Store, X509StoreBuilder},
     },
@@ -36,7 +36,10 @@ use openssl::{
 
 use crate::config::{
     ConfigError, os_country,
-    ssl::{SslConfig, SslConfigContext, SslContextBuild, SslStore, Store},
+    ssl::{
+        CertificateInfo, CertificateKind, SslConfig, SslConfigContext, SslContextBuild, SslStore,
+        Store,
+    },
 };
 
 impl SslStore<X509, X509Store> for Store {
@@ -263,7 +266,7 @@ where
             Err(io) => return Err(ConfigError::IoFile(key_path.to_string(), io)),
         }
     } else if is_server {
-        let mut group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1)?;
+        let mut group = EcGroup::from_curve_name(Nid::SECP384R1)?;
         group.set_asn1_flag(Asn1Flag::NAMED_CURVE);
         let pkey = PKey::from_ec_key(EcKey::generate(&group)?)?;
         context_builder.set_private_key(&pkey)?;
@@ -322,7 +325,7 @@ where
             }
         }
 
-        cert.sign(&pkey, MessageDigest::sha256())?;
+        cert.sign(&pkey, MessageDigest::sha384())?;
         let cert_x509 = cert.build();
 
         // Write out the certificate if a path for it is specify
@@ -480,10 +483,98 @@ impl SslConfigContext<SslConnectorBuilder, SslAcceptorBuilder> for SslConfig {
     }
 }
 
+/// Method to write an X509 name (certificate subject or issuer) on one line, used as a metric
+/// attribute.
+///
+/// Every entry is written as `<short name>=<value>`, in the order of the certificate, separated by
+/// `, `. A repeated entry (several `OU` for example) is written once per value. The name:
+///
+/// ```text
+/// C  = FR
+/// O  = Worldline
+/// OU = ProSA
+/// CN = prosa.worldline.com
+/// ```
+///
+/// is written `C=FR, O=Worldline, OU=ProSA, CN=prosa.worldline.com`.
+///
+/// An entry unknown to OpenSSL is keyed by its dotted OID (`1.2.3.4=value`), and a value that can't
+/// be converted to UTF-8 is written from its raw bytes, invalid sequences replaced by `�`.
+/// Values are not escaped, so a `,` or `=` in a value is written as is.
+fn x509_name(name: &X509NameRef) -> String {
+    name.entries()
+        .map(|entry| {
+            let object = entry.object();
+            let key = object
+                .nid()
+                .short_name()
+                .map_or_else(|_| object.to_string(), String::from);
+            let value = entry
+                .data()
+                .to_string()
+                .unwrap_or_else(|_| String::from_utf8_lossy(entry.data().as_slice()).into_owned());
+            format!("{key}={value}")
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Method to describe a certificate, [`None`] if its expiration date or serial can't be read
+fn certificate_info(kind: CertificateKind, cert: &X509Ref) -> Option<CertificateInfo> {
+    let not_after = Asn1Time::from_unix(0).ok()?.diff(cert.not_after()).ok()?;
+    Some(CertificateInfo {
+        kind,
+        subject: x509_name(cert.subject_name()),
+        issuer: x509_name(cert.issuer_name()),
+        serial: cert
+            .serial_number()
+            .to_bn()
+            .ok()?
+            .to_hex_str()
+            .ok()?
+            .to_string(),
+        not_after: i64::from(not_after.days) * 86400 + i64::from(not_after.secs),
+    })
+}
+
+/// Method to describe the certificates of a context: the presented one and the CAs of a
+/// configured store. The system store is left out
+fn context_certificates(
+    context: &SslContextRef,
+    #[cfg_attr(not(ossl300), allow(unused_variables))] config: &SslConfig,
+) -> Vec<CertificateInfo> {
+    let mut certificates = Vec::new();
+    if let Some(cert) = context.certificate() {
+        let kind = if cert.issued(cert) == X509VerifyResult::OK {
+            CertificateKind::SelfSigned
+        } else {
+            CertificateKind::Certificate
+        };
+        certificates.extend(certificate_info(kind, cert));
+    }
+
+    #[cfg(ossl300)]
+    if matches!(config.store, Some(Store::File { .. } | Store::Cert { .. })) {
+        certificates.extend(
+            context
+                .cert_store()
+                .all_certificates()
+                .iter()
+                .filter_map(|cert| certificate_info(CertificateKind::Store, cert)),
+        );
+    }
+
+    certificates
+}
+
 impl SslContextBuild for openssl::ssl::SslConnector {
     fn build(config: &SslConfig, _host: Option<&str>) -> std::io::Result<Self> {
         let builder: openssl::ssl::SslConnectorBuilder = config.init_tls_client_context()?;
         Ok(builder.build())
+    }
+
+    fn certificates(&self, config: &SslConfig) -> Vec<CertificateInfo> {
+        context_certificates(self.context(), config)
     }
 }
 
@@ -493,6 +584,10 @@ impl SslContextBuild for openssl::ssl::SslAcceptor {
             .init_tls_server_context(host)
             .map(|builder: openssl::ssl::SslAcceptorBuilder| builder.build())
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))
+    }
+
+    fn certificates(&self, config: &SslConfig) -> Vec<CertificateInfo> {
+        context_certificates(self.context(), config)
     }
 }
 
@@ -583,6 +678,121 @@ tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
         // Check for self signed certificate
         assert!(ssl_acceptor.context().private_key().is_some());
         assert!(ssl_acceptor.context().certificate().is_some());
+    }
+
+    #[test]
+    fn describes_self_signed_certificate() -> Result<(), Box<dyn std::error::Error>> {
+        let now = time::UNIX_EPOCH.elapsed()?.as_secs() as i64;
+        let config = SslConfig::default();
+        let acceptor = <SslAcceptor as SslContextBuild>::build(&config, None)?;
+        let certificates = acceptor.certificates(&config);
+        assert_eq!(1, certificates.len());
+        assert_eq!(CertificateKind::SelfSigned, certificates[0].kind);
+        assert!(certificates[0].subject.ends_with("CN=ProSA"));
+        assert_eq!(certificates[0].subject, certificates[0].issuer);
+        assert!((certificates[0].not_after - (now + 1461 * 86400)).abs() < 60);
+
+        // No certificate presented by a client without one, nor its implicit system store
+        let connector = <openssl::ssl::SslConnector as SslContextBuild>::build(&config, None)?;
+        assert!(connector.certificates(&config).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn describes_issued_certificate() -> Result<(), Box<dyn std::error::Error>> {
+        let ca = SslConfig::default().init_tls_server_context(None)?.build();
+        let ca_cert = ca.context().certificate().expect("CA certificate");
+        let ca_key = ca.context().private_key().expect("CA key");
+
+        let group = EcGroup::from_curve_name(Nid::SECP384R1)?;
+        let key = PKey::from_ec_key(EcKey::generate(&group)?)?;
+        let serial = Asn1Integer::from_bn(BigNum::from_u32(0x3D65CDB0)?.as_ref())?;
+        let not_after = Asn1Time::from_unix(1_919_260_479)?;
+        let mut subject = X509NameBuilder::new()?;
+        for (field, value) in [
+            ("C", "FR"),
+            ("O", "Worldline"),
+            ("OU", "ProSA"),
+            ("CN", "prosa.worldline.com"),
+        ] {
+            subject.append_entry_by_text(field, value)?;
+        }
+        let mut cert = X509::builder()?;
+        cert.set_version(2)?;
+        cert.set_serial_number(&serial)?;
+        cert.set_pubkey(&key)?;
+        cert.set_subject_name(&subject.build())?;
+        cert.set_issuer_name(ca_cert.subject_name())?;
+        cert.set_not_after(&not_after)?;
+        cert.sign(ca_key, MessageDigest::sha384())?;
+
+        let mut acceptor = SslAcceptor::mozilla_modern(SslMethod::tls_server())?;
+        acceptor.set_certificate(&cert.build())?;
+        acceptor.set_private_key(&key)?;
+        let certificates = acceptor.build().certificates(&SslConfig::default());
+
+        assert_eq!(
+            vec![CertificateInfo {
+                kind: CertificateKind::Certificate,
+                subject: "C=FR, O=Worldline, OU=ProSA, CN=prosa.worldline.com".to_string(),
+                issuer: x509_name(ca_cert.subject_name()),
+                serial: "3D65CDB0".to_string(),
+                not_after: 1_919_260_479,
+            }],
+            certificates
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn describes_certificate_and_store() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = std::env::temp_dir().join(format!(
+            "prosa-describe-certificates-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir)?;
+        let signed = SslConfig::default().init_tls_server_context(None)?.build();
+        let cert = dir.join("cert.pem");
+        let key = dir.join("key.pem");
+        fs::write(
+            &cert,
+            signed
+                .context()
+                .certificate()
+                .expect("certificate")
+                .to_pem()?,
+        )?;
+        fs::write(
+            &key,
+            signed
+                .context()
+                .private_key()
+                .expect("key")
+                .private_key_to_pem_pkcs8()?,
+        )?;
+        let mut config = SslConfig::new_cert_key(
+            cert.to_string_lossy().into_owned(),
+            key.to_string_lossy().into_owned(),
+            None,
+        );
+        config.set_store(Store::File {
+            path: cert.to_string_lossy().into_owned(),
+        });
+        let acceptor = <SslAcceptor as SslContextBuild>::build(&config, None)?;
+        let certificates = acceptor.certificates(&config);
+        fs::remove_dir_all(dir)?;
+
+        assert_eq!(CertificateKind::SelfSigned, certificates[0].kind);
+        #[cfg(ossl300)]
+        {
+            assert_eq!(2, certificates.len());
+            assert_eq!(CertificateKind::Store, certificates[1].kind);
+            assert_eq!(certificates[0].serial, certificates[1].serial);
+        }
+        Ok(())
     }
 
     #[test]

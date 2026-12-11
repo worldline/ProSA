@@ -451,6 +451,48 @@ pub trait SslContextBuild: Clone + Send + Sync + 'static {
     /// Method to build the context from the files of the configuration. `host` is the name a
     /// server context is signed for when it has no certificate to serve
     fn build(config: &SslConfig, host: Option<&str>) -> io::Result<Self>;
+
+    /// Method to describe the certificates loaded in the context built from `config`
+    fn certificates(&self, _config: &SslConfig) -> Vec<CertificateInfo> {
+        Vec::new()
+    }
+}
+
+/// Role of a certificate loaded in an SSL context
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CertificateKind {
+    /// Certificate presented to the peer
+    Certificate,
+    /// Certificate presented to the peer, issued by itself
+    SelfSigned,
+    /// Trusted certificate of a configured store
+    Store,
+}
+
+impl CertificateKind {
+    /// Getter of the kind name
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            CertificateKind::Certificate => "certificate",
+            CertificateKind::SelfSigned => "self_signed",
+            CertificateKind::Store => "store",
+        }
+    }
+}
+
+/// Description of a certificate loaded in an SSL context
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CertificateInfo {
+    /// Role of the certificate
+    pub kind: CertificateKind,
+    /// Subject name, as `C=FR, O=Worldline, CN=prosa.example.com`
+    pub subject: String,
+    /// Issuer name, as `C=FR, O=Worldline, CN=Worldline CA`
+    pub issuer: String,
+    /// Serial number in hexadecimal
+    pub serial: String,
+    /// Expiration date in Unix seconds
+    pub not_after: i64,
 }
 
 #[cfg(feature = "config-openssl")]

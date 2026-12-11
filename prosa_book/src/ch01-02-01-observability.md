@@ -263,3 +263,20 @@ readinessProbe:
 
 See the [Kubernetes probe documentation](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
 for deployment-specific timing and failure thresholds.
+
+### SSL certificates
+
+With the `openssl` feature, the `prosa_ssl_certificates` gauge exposes every certificate loaded by the SSL listeners and targets. Its value is the certificate expiration date (`notAfter`) in Unix seconds.
+A series is exported per certificate, with these attributes:
+
+- `type`: `certificate` for the certificate presented to the peer, `self_signed` when that certificate is issued by itself (as the one a listener signs when it has none configured), and `store` for the trusted certificates of a `store` path or inline `certs` (the system store is not exported).
+- `name`: the URL of the listener or the target, with its credentials masked.
+- `subject` and `issuer`: the certificate subject and issuer names, as `C=FR, O=Worldline, CN=prosa.worldline.com`.
+- `serial`: the certificate serial number in hexadecimal.
+
+Certificates read again from their files replace the previous ones in the gauge, so the series follow certificate rotations.
+To alert 30 days before a certificate expires:
+
+```promql
+prosa_ssl_certificates{type!="self_signed"} - time() < 30 * 24 * 3600
+```
