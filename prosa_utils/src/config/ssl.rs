@@ -163,7 +163,7 @@ pub trait SslConfigContext<C, S> {
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SslSecurity {
-    /// TLS 1.3 only, P-256 refused. Key exchange with X25519, P-384 or P-521, and signatures with
+    /// TLS 1.3 only, P-256 refused. Key exchange with X25519, X448, P-384 or P-521, and signatures with
     /// Ed25519, Ed448, ECDSA P-384 or P-521, or RSA.
     ///
     /// With OpenSSL 3.5 or newer, the hybrid post-quantum key exchanges (X25519MLKEM768,

@@ -209,10 +209,10 @@ impl SslStore<X509, X509Store> for Store {
 /// Key exchange groups of [`SslSecurity::Strict`]: hybrid post-quantum then classic, without P-256.
 /// Key shares are sent for X25519MLKEM768 and X25519, so a peer without ML-KEM needs no new round trip
 #[cfg(ossl350)]
-const STRICT_GROUPS: &str = "*X25519MLKEM768:*X25519:SecP384r1MLKEM1024:secp384r1:secp521r1";
+const STRICT_GROUPS: &str = "*X25519MLKEM768:*X25519:SecP384r1MLKEM1024:X448:secp384r1:secp521r1";
 /// Key exchange groups of [`SslSecurity::Strict`], without P-256
 #[cfg(not(ossl350))]
-const STRICT_GROUPS: &str = "X25519:secp384r1:secp521r1";
+const STRICT_GROUPS: &str = "X25519:X448:secp384r1:secp521r1";
 
 /// Signature algorithms of [`SslSecurity::Strict`], without P-256.
 /// RSA PKCS#1 signs certificates only in TLS 1.3, it's kept for the certificates issued by RSA CAs
@@ -1155,9 +1155,11 @@ tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
         let classic = raw_client(|c| c.set_groups_list("X25519:secp384r1"))?;
         assert_eq!(Ok(()), handshake(&strict, classic)?.0);
 
-        // P-521 is accepted, P-256 isn't
-        let p521 = raw_client(|c| c.set_groups_list("secp521r1"))?;
-        assert_eq!(Ok(()), handshake(&strict, p521)?.0);
+        // X448, P-384 and P-521 are accepted, P-256 isn't
+        for group in ["X448", "secp384r1", "secp521r1"] {
+            let client = raw_client(|c| c.set_groups_list(group))?;
+            assert_eq!(Ok(()), handshake(&strict, client)?.0, "{group} is accepted");
+        }
         let p256 = raw_client(|c| {
             c.set_groups_list("secp256r1")?;
             c.set_sigalgs_list("ecdsa_secp256r1_sha256")
