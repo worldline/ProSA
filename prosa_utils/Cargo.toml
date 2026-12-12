@@ -14,7 +14,7 @@ default = ["msg", "config", "config-openssl", "config-observability"]
 msg = ["dep:bytes", "dep:chrono", "dep:hex", "dep:num-traits"]
 msg-serde = ["msg", "dep:serde", "chrono/serde", "bytes/serde"]
 config = ["dep:glob", "dep:notify", "dep:log", "dep:serde", "dep:base64", "dep:percent-encoding", "dep:uuid", "dep:url"]
-config-openssl = ["config", "dep:openssl", "dep:bytes"]
+config-openssl = ["config", "dep:openssl", "dep:openssl-sys", "dep:bytes"]
 config-openssl-vendored = ["config-openssl", "openssl/vendored"]
 config-observability = ["dep:chrono", "dep:log", "dep:tracing-core", "dep:tracing-subscriber", "dep:tracing-opentelemetry", "dep:opentelemetry", "dep:opentelemetry_sdk", "dep:opentelemetry-stdout", "dep:opentelemetry-otlp", "dep:opentelemetry-appender-tracing"]
 config-observability-gzip = ["dep:flate2", "opentelemetry-otlp/gzip-tonic", "opentelemetry-otlp/gzip-http"]
@@ -49,6 +49,8 @@ uuid = { version = "1", optional = true, features = ["v1", "v4"] }
 
 # Config OpenSSL
 openssl = { workspace = true, optional = true }
+# Not used in the code: only a direct dependency gives `build.rs` the OpenSSL version (`DEP_OPENSSL_VERSION_NUMBER`)
+openssl-sys = { version = "0.9", optional = true }
 
 # Config Observability
 log = { workspace = true, optional = true }
