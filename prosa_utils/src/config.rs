@@ -53,21 +53,13 @@ impl From<ConfigError> for io::Error {
     }
 }
 
-/// Method to try get the country name from the OS
+/// Method to try get the country code (ISO 3166 alpha-2) from the `LANG` locale of the OS
 pub fn os_country() -> Option<String> {
-    if let Some(lang) = option_env!("LANG") {
-        let language = if let Some(pos) = lang.find('.') {
-            &lang[..pos]
-        } else {
-            lang
-        };
-
-        if let Some(pos) = language.find('_') {
-            return Some(String::from(&language[pos + 1..]));
-        }
-    }
-
-    None
+    // POSIX locale: `language[_territory][.codeset][@modifier]`
+    let lang = std::env::var("LANG").ok()?;
+    let (_, territory) = lang.split(['.', '@']).next()?.split_once('_')?;
+    (territory.len() == 2 && territory.bytes().all(|b| b.is_ascii_uppercase()))
+        .then(|| territory.to_string())
 }
 
 /// Method to try get the hostname from the OS
@@ -154,6 +146,7 @@ mod tests {
         let country = os_country();
         if let Some(cn) = country {
             assert_eq!(2, cn.len());
+            assert!(cn.bytes().all(|b| b.is_ascii_uppercase()));
         }
     }
 
