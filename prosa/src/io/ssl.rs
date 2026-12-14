@@ -182,6 +182,10 @@ impl Stream {
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
+        let domain = domain
+            .strip_prefix('[')
+            .and_then(|d| d.strip_suffix(']'))
+            .unwrap_or(domain);
         let ssl = ssl_connector.configure()?.into_ssl(domain)?;
         let mut stream = tokio_openssl::SslStream::new(ssl, tcp_stream)?;
         if let Err(e) = Pin::new(&mut stream).connect().await {
@@ -773,5 +777,72 @@ mod tests {
         );
         assert!(target.connect().await.is_err());
         assert!(target.ssl_context.current().is_none());
+    }
+
+    #[tokio::test]
+    async fn target_verifies_an_ipv6_host_by_its_ip() -> Result<(), Box<dyn std::error::Error>> {
+        use openssl::{
+            asn1::Asn1Time,
+            ec::{EcGroup, EcKey},
+            hash::MessageDigest,
+            nid::Nid,
+            pkey::PKey,
+            x509::{X509, X509NameBuilder, extension::SubjectAlternativeName},
+        };
+        use prosa_utils::config::ssl::Store;
+
+        // Certificate of the IPv6 loopback, which the self signed one leaves out
+        let key = PKey::from_ec_key(EcKey::generate(
+            EcGroup::from_curve_name(Nid::SECP384R1)?.as_ref(),
+        )?)?;
+        let mut name = X509NameBuilder::new()?;
+        name.append_entry_by_text("CN", "ProSA")?;
+        let name = name.build();
+        let mut cert = X509::builder()?;
+        cert.set_version(2)?;
+        cert.set_pubkey(&key)?;
+        cert.set_subject_name(&name)?;
+        cert.set_issuer_name(&name)?;
+        cert.set_not_before(Asn1Time::days_from_now(0)?.as_ref())?;
+        cert.set_not_after(Asn1Time::days_from_now(1)?.as_ref())?;
+        let san = SubjectAlternativeName::new()
+            .ip("::1")
+            .build(&cert.x509v3_context(None, None))?;
+        cert.append_extension(san)?;
+        cert.sign(&key, MessageDigest::sha384())?;
+
+        let dir = unique_test_path("target_ipv6");
+        std::fs::create_dir_all(&dir)?;
+        let (cert_path, key_path) = (dir.join("cert.pem"), dir.join("cert.key"));
+        std::fs::write(&cert_path, cert.build().to_pem()?)?;
+        std::fs::write(&key_path, key.private_key_to_pem_pkcs8()?)?;
+        let path = |path: &std::path::Path| path.to_string_lossy().into_owned();
+
+        let listener = ListenerSetting::new(
+            Url::parse("ssl://[::1]:0")?,
+            Some(SslConfig::new_cert_key(
+                path(&cert_path),
+                path(&key_path),
+                None,
+            )),
+        )
+        .bind()
+        .await?;
+        let mut client_config = SslConfig::default();
+        client_config.set_store(Store::File {
+            path: path(&cert_path),
+        });
+        let target = TargetSetting::new(
+            Url::parse(&format!("ssl://[::1]:{}", listener.local_addr()?.port()))?,
+            Some(client_config),
+            None,
+        );
+
+        let (served, connected) =
+            futures_util::future::join(listener.accept(), target.connect()).await;
+        std::fs::remove_dir_all(dir)?;
+        served?;
+        connected?;
+        Ok(())
     }
 }

@@ -149,6 +149,38 @@ pub trait SslConfigContext<C, S> {
     fn init_tls_server_context(&self, host: Option<&str>) -> Result<S, ConfigError>;
 }
 
+/// Security profile of SSL connections, applied to servers and clients alike.
+///
+/// The profiles follow the version 5 of [Mozilla's TLS recommendations](https://wiki.mozilla.org/Security/Server_Side_TLS).
+///
+/// ```
+/// use prosa_utils::config::ssl::{SslConfig, SslSecurity};
+///
+/// let config: SslConfig = yaml_serde::from_str("security: strict").unwrap();
+/// assert_eq!(SslSecurity::Strict, config.security);
+/// assert_eq!(SslSecurity::Modern, SslConfig::default().security);
+/// ```
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SslSecurity {
+    /// TLS 1.3 only, P-256 refused. Key exchange with X25519, X448, P-384 or P-521, and signatures with
+    /// Ed25519, Ed448, ECDSA P-384 or P-521, or RSA.
+    ///
+    /// With OpenSSL 3.5 or newer, the hybrid post-quantum key exchanges (X25519MLKEM768,
+    /// SecP384r1MLKEM1024) come first, and peers without them fall back to the classic ones.
+    /// Post-quantum only algorithms (ML-KEM, ML-DSA) are refused.
+    ///
+    /// For public facing services.
+    Strict,
+    /// Mozilla's modern profile: TLS 1.3 only, with the default algorithms of OpenSSL
+    #[default]
+    Modern,
+    /// Mozilla's intermediate profile: TLS 1.2 with forward secret AEAD ciphers, and TLS 1.3.
+    ///
+    /// For peers that can't use TLS 1.3, managed internally.
+    Intermediate,
+}
+
 /// SSL configuration for sockets.
 ///
 /// Its [`Debug`](fmt::Debug) implementation deliberately omits the private-key or PKCS#12
@@ -227,15 +259,16 @@ pub struct SslConfig {
     cert: Option<String>,
     /// private key
     key: Option<String>,
-    /// passphrase for private key or pkcs12
+    /// passphrase for private key or pkcs12, never serialized
+    #[serde(skip_serializing)]
     passphrase: Option<String>,
     #[serde(default)]
     /// ALPN list send by the client, or order of ALPN accepted by the server
     alpn: Vec<String>,
     #[serde(skip_serializing)]
-    #[serde(default = "SslConfig::default_modern_security")]
-    /// Security level. If `true`, it'll use the [modern version 5 of Mozilla's](https://wiki.mozilla.org/Security/Server_Side_TLS) TLS recommendations.
-    pub modern_security: bool,
+    #[serde(default)]
+    /// Security profile of the connections, for both server and client
+    pub security: SslSecurity,
     #[serde(skip_serializing)]
     #[serde(default = "SslConfig::default_ssl_timeout")]
     /// SSL operation timeout in milliseconds
@@ -255,10 +288,6 @@ struct SslReload {
 }
 
 impl SslConfig {
-    fn default_modern_security() -> bool {
-        true
-    }
-
     fn default_ssl_timeout() -> u64 {
         3000
     }
@@ -273,7 +302,7 @@ impl SslConfig {
             key: None,
             passphrase: None,
             alpn: Vec::default(),
-            modern_security: Self::default_modern_security(),
+            security: SslSecurity::default(),
             ssl_timeout: Self::default_ssl_timeout(),
             reload: Arc::default(),
         }
@@ -293,7 +322,7 @@ impl SslConfig {
             key: Some(key_path),
             passphrase,
             alpn: Vec::default(),
-            modern_security: Self::default_modern_security(),
+            security: SslSecurity::default(),
             ssl_timeout: Self::default_ssl_timeout(),
             reload: Arc::default(),
         }
@@ -309,7 +338,7 @@ impl SslConfig {
             key: None,
             passphrase: None,
             alpn: Vec::default(),
-            modern_security: Self::default_modern_security(),
+            security: SslSecurity::default(),
             ssl_timeout: Self::default_ssl_timeout(),
             reload: Arc::default(),
         }
@@ -411,7 +440,7 @@ impl PartialEq for SslConfig {
             && self.key == other.key
             && self.passphrase == other.passphrase
             && self.alpn == other.alpn
-            && self.modern_security == other.modern_security
+            && self.security == other.security
             && self.ssl_timeout == other.ssl_timeout
     }
 }
@@ -425,7 +454,7 @@ impl Default for SslConfig {
             key: None,
             passphrase: None,
             alpn: Vec::default(),
-            modern_security: Self::default_modern_security(),
+            security: SslSecurity::default(),
             ssl_timeout: Self::default_ssl_timeout(),
             reload: Arc::default(),
         }
@@ -440,7 +469,7 @@ impl fmt::Debug for SslConfig {
             .field("cert", &self.cert)
             .field("key", &self.key)
             .field("alpn", &self.alpn)
-            .field("modern_security", &self.modern_security)
+            .field("security", &self.security)
             .field("ssl_timeout", &self.ssl_timeout)
             .finish()
     }
@@ -622,7 +651,7 @@ tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
     fn test_tls_server_context() {
         let ssl_config = SslConfig::default();
         assert_eq!(
-            "SslConfig { store: None, pkcs12: None, cert: None, key: None, alpn: [], modern_security: true, ssl_timeout: 3000 }",
+            "SslConfig { store: None, pkcs12: None, cert: None, key: None, alpn: [], security: Modern, ssl_timeout: 3000 }",
             format!("{ssl_config:?}")
         );
         let ssl_acceptor = ssl_config
@@ -648,6 +677,19 @@ tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
         assert!(debug.contains("key.pem"));
         assert!(!debug.contains("sensitive-passphrase"));
         assert!(!debug.contains("passphrase"));
+    }
+
+    #[test]
+    fn ssl_config_serialize_omits_passphrase() {
+        let ssl_config = SslConfig::new_cert_key(
+            "cert.pem".into(),
+            "key.pem".into(),
+            Some("sensitive-passphrase".into()),
+        );
+
+        let serialized = yaml_serde::to_string(&ssl_config).expect("SSL config should serialize");
+        assert!(serialized.contains("cert.pem"));
+        assert!(!serialized.contains("passphrase"));
     }
 
     #[test]
