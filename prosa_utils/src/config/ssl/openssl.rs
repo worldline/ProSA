@@ -388,43 +388,27 @@ where
         if is_server {
             context_builder.set_verify(SslVerifyMode::PEER | SslVerifyMode::FAIL_IF_NO_PEER_CERT);
         }
-    } else if !is_server {
-        context_builder.set_cert_store(Store::default().get_store()?);
-    } else {
+    } else if is_server {
         context_builder.set_verify(SslVerifyMode::NONE);
     }
 
     if !config.alpn.is_empty() {
         if is_server {
             let alpn_list = config.alpn.clone();
-            context_builder.set_alpn_select_callback(move |_ssl, alpn| {
-                let mut cli_alpn = HashMap::new();
-
-                let mut current_split = alpn;
-                while let Some(length) = current_split.first() {
-                    if current_split.len() > *length as usize
-                        && let (left, right) = current_split.split_at(*length as usize + 1)
-                        && let Ok(alpn_key) = String::from_utf8(left[1..].to_vec())
-                    {
-                        cli_alpn.insert(alpn_key, &left[1..]);
-                        current_split = right;
-                    } else {
-                        return Err(AlpnError::ALERT_FATAL);
-                    }
-                }
-
-                for alpn_name in &alpn_list {
-                    if let Some(alpn) = cli_alpn.get(alpn_name) {
-                        return Ok(alpn);
-                    }
-                }
-
-                Err(AlpnError::NOACK)
+            context_builder.set_alpn_select_callback(move |_ssl, client_alpn| {
+                alpn_list
+                    .iter()
+                    .find_map(|alpn| {
+                        alpn_protocols(client_alpn).find(|protocol| *protocol == alpn.as_bytes())
+                    })
+                    .ok_or(AlpnError::NOACK)
             });
         } else {
             let mut alpn_bytes = BytesMut::new();
             for alpn in &config.alpn {
-                alpn_bytes.put_u8(alpn.len() as u8);
+                let len = u8::try_from(alpn.len())
+                    .map_err(|_| ConfigError::WrongValue("alpn".into(), alpn.clone()))?;
+                alpn_bytes.put_u8(len);
                 alpn_bytes.put(alpn.as_bytes());
             }
 
@@ -435,6 +419,16 @@ where
     Ok(context_builder)
 }
 
+/// Protocols of an ALPN wire list, each prefixed by its length. Stops at a truncated one
+fn alpn_protocols(mut wire: &[u8]) -> impl Iterator<Item = &[u8]> {
+    std::iter::from_fn(move || {
+        let (&len, rest) = wire.split_first()?;
+        let (protocol, rest) = rest.split_at_checked(len as usize)?;
+        wire = rest;
+        Some(protocol)
+    })
+}
+
 impl SslConfigContext<SslConnectorBuilder, SslAcceptorBuilder> for SslConfig {
     /// Method to init an OpenSSL context for a client socket
     ///
@@ -443,7 +437,6 @@ impl SslConfigContext<SslConnectorBuilder, SslAcceptorBuilder> for SslConfig {
     /// use std::pin::Pin;
     /// use tokio::net::TcpStream;
     /// use tokio_openssl::SslStream;
-    /// use openssl::ssl::Ssl;
     /// use prosa_utils::config::ssl::{SslConfig, SslConfigContext};
     ///
     /// async fn client() -> Result<(), io::Error> {
@@ -451,8 +444,8 @@ impl SslConfigContext<SslConnectorBuilder, SslAcceptorBuilder> for SslConfig {
     ///
     ///     let client_config = SslConfig::default();
     ///     if let Ok(mut ssl_context_builder) = client_config.init_tls_client_context() {
-    ///         let ssl_context = ssl_context_builder.build();
-    ///         let ssl = Ssl::new(&ssl_context.context()).unwrap();
+    ///         // Sends the name as SNI and verifies the server certificate against it
+    ///         let ssl = ssl_context_builder.build().configure().unwrap().into_ssl("localhost").unwrap();
     ///         let mut stream = SslStream::new(ssl, stream).unwrap();
     ///         Pin::new(&mut stream)
     ///             .connect()
@@ -1251,5 +1244,20 @@ tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
         assert!(Store::get_file_certificates(&path).is_err());
         fs::remove_file(path)?;
         Ok(())
+    }
+
+    #[test]
+    fn alpn_protocols_are_checked() {
+        assert_eq!(
+            vec![b"h2".as_slice(), b"\xff".as_slice()],
+            alpn_protocols(b"\x02h2\x01\xff\x06trunc").collect::<Vec<_>>()
+        );
+
+        // A client can't send an empty protocol, nor one too long for its length byte
+        for alpn in [String::new(), "a".repeat(300)] {
+            let mut ssl_config = SslConfig::default();
+            ssl_config.set_alpn(vec!["h2".into(), alpn]);
+            assert!(ssl_config.init_tls_client_context().is_err());
+        }
     }
 }

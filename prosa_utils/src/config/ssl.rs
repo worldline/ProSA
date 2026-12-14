@@ -259,7 +259,8 @@ pub struct SslConfig {
     cert: Option<String>,
     /// private key
     key: Option<String>,
-    /// passphrase for private key or pkcs12
+    /// passphrase for private key or pkcs12, never serialized
+    #[serde(skip_serializing)]
     passphrase: Option<String>,
     #[serde(default)]
     /// ALPN list send by the client, or order of ALPN accepted by the server
@@ -676,6 +677,19 @@ tL4ndQavEi51mI38AjEAi/V3bNTIZargCyzuFJ0nN6T5U6VR5CmD1/iQMVtCnwr1
         assert!(debug.contains("key.pem"));
         assert!(!debug.contains("sensitive-passphrase"));
         assert!(!debug.contains("passphrase"));
+    }
+
+    #[test]
+    fn ssl_config_serialize_omits_passphrase() {
+        let ssl_config = SslConfig::new_cert_key(
+            "cert.pem".into(),
+            "key.pem".into(),
+            Some("sensitive-passphrase".into()),
+        );
+
+        let serialized = yaml_serde::to_string(&ssl_config).expect("SSL config should serialize");
+        assert!(serialized.contains("cert.pem"));
+        assert!(!serialized.contains("passphrase"));
     }
 
     #[test]
