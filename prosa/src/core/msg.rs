@@ -16,7 +16,7 @@ pub use prosa_utils::msg::tvf::Tvf;
 
 // re-export types used by TVF trait
 pub use prosa_utils::msg::bytes;
-pub use prosa_utils::msg::chrono;
+pub use prosa_utils::msg::jiff;
 
 /// Internal ProSA message that define all message type that can be received by the main ProSA processor
 #[derive(Debug)]

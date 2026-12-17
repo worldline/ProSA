@@ -2,7 +2,7 @@
 
 use crate::msg::tvf::{Tvf, TvfError};
 use bytes::{Bytes, BytesMut};
-use chrono::{NaiveDate, NaiveDateTime};
+use jiff::civil::{Date as NaiveDate, DateTime as NaiveDateTime};
 use num_traits::{FromPrimitive, ToPrimitive};
 use std::{
     any::type_name,

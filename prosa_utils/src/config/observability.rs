@@ -73,7 +73,7 @@ impl OTLPExporterCfg {
             .with_attributes(attr)
             .with_attribute(opentelemetry::KeyValue::new(
                 "process.creation.time",
-                chrono::Utc::now().to_rfc3339(),
+                jiff::Timestamp::now().to_string(),
             ))
             .with_attribute(opentelemetry::KeyValue::new(
                 "process.pid",
