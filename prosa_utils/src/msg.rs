@@ -6,6 +6,6 @@ pub mod tvf;
 
 // re-export types used by TVF trait
 pub use bytes;
-pub use chrono;
+pub use jiff;
 #[cfg(feature = "msg-serde")]
 pub use serde;

@@ -2,8 +2,8 @@ use crate::tvf::{
     error,
     expr::{Bytes, Modifier, TvfValue},
 };
-use chrono::{NaiveDate, NaiveDateTime};
 use core::{fmt, str::FromStr};
+use jiff::civil::{Date, DateTime};
 use num_traits::FromPrimitive;
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote};
@@ -46,22 +46,22 @@ pub(crate) fn parse_float(literal: &syn::Lit) -> Result<f64, syn::Error> {
 }
 
 /// Given a literal deduce a Date
-pub(crate) fn parse_date(literal: &syn::Lit) -> Result<NaiveDate, syn::Error> {
+pub(crate) fn parse_date(literal: &syn::Lit) -> Result<Date, syn::Error> {
     const FORMAT: &str = "%Y-%m-%d";
     let span = literal.span();
 
     let string = parse_str(literal)?;
-    NaiveDate::parse_from_str(&string, FORMAT)
+    Date::strptime(FORMAT, &string)
         .map_err(|err| syn::Error::new(span, format!("Failed to parse date: {}", err)))
 }
 
 /// Given a literal deduce a DateTime
-pub(crate) fn parse_datetime(literal: &syn::Lit) -> Result<NaiveDateTime, syn::Error> {
+pub(crate) fn parse_datetime(literal: &syn::Lit) -> Result<DateTime, syn::Error> {
     const FORMAT: &str = "%Y-%m-%d %H:%M:%S%.3f";
     let span = literal.span();
 
     let string = parse_str(literal)?;
-    NaiveDateTime::parse_from_str(&string, FORMAT)
+    DateTime::strptime(FORMAT, &string)
         .map_err(|err| syn::Error::new(span, format!("Failed to parse date: {}", err)))
 }
 

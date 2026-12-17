@@ -9,7 +9,7 @@
 
 use crate::msg::{
     bytes::Bytes,
-    chrono::{NaiveDate, NaiveDateTime},
+    jiff::civil::{Date as NaiveDate, DateTime as NaiveDateTime},
 };
 use std::borrow::Cow;
 use std::fmt::Debug;

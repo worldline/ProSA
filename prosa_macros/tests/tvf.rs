@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod macro_tests {
     use bytes::Bytes;
-    use chrono::NaiveDate;
+    use jiff::civil::{Date, DateTime};
     use prosa_macros::tvf;
     use prosa_utils::msg::simple_string_tvf::SimpleStringTvf;
     use prosa_utils::msg::tvf::Tvf;
@@ -90,7 +90,7 @@ mod macro_tests {
             sub.get_bytes(2).as_deref().cloned()
         );
         assert_eq!(
-            Ok(NaiveDate::from_ymd_opt(1995, 1, 10).expect("NaiveDate should be build")),
+            Ok(Date::new(1995, 1, 10).expect("Date should be build")),
             buffer.get_date(6)
         );
         assert_eq!(Ok(-10), buffer.get_signed(10));
@@ -120,10 +120,7 @@ mod macro_tests {
         );
         assert_eq!(Ok(64), buffer.get_unsigned(21));
         assert_eq!(
-            Ok(NaiveDate::from_ymd_opt(2023, 6, 5)
-                .expect("NaiveDate should be build")
-                .and_hms_opt(15, 2, 0)
-                .expect("NaiveDateTime should be build")),
+            Ok(DateTime::new(2023, 6, 5, 15, 2, 0, 0).expect("DateTime should be build")),
             buffer.get_datetime(200)
         );
         assert_eq!(Ok(-2), buffer.get_signed(800));
