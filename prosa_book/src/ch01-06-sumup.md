@@ -75,7 +75,7 @@ inj_1:
 
 This configures:
 - The stub to respond to requests on `"TEST_SERVICE"`
-- The injector to send 2 transactions per second to `"TEST_SERVICE"`
+- The injector to send 1 transaction per second to `"TEST_SERVICE"`
 - [Observability](ch01-02-01-observability.md) output to stdout so you can see what's happening
 
 ## Run it

@@ -37,7 +37,7 @@ adaptor = ["inj::adaptor::InjDummyAdaptor"]
 [package.metadata.prosa.stub]
 proc = "stub::proc::StubProc"
 settings = "stub::proc::StubSettings"
-adaptor = ["stub::adaptor::StubParotAdaptor"]
+adaptor = ["stub::adaptor::StubParotAdaptor", "stub::adaptor::StubAsyncParotAdaptor"]
 
 [lints.clippy]
 unwrap_used = "deny"

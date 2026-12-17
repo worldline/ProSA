@@ -9,7 +9,7 @@ For [stream listener](https://docs.rs/prosa/latest/prosa/io/listener/enum.Stream
 As a server, you need to specify the URL and optionally [SSL](ch01-02-02-ssl.md).
 ```yaml
 listener:
-  url: "0.0.0.0:8080"
+  url: "tcp://0.0.0.0:8080"
   ssl:
     cert: "/opt/cert.pem"
     key: "/opt/cert.key"
@@ -34,7 +34,7 @@ You need to specify the URL and optionally [SSL](ch01-02-02-ssl.md).
 Additionally, you can specify a proxy if needed:
 ```yaml
 stream:
-  url: "worldline.com:443"
+  url: "ssl://worldline.com:443"
   ssl:
     store:
       path: /etc/ssl/certs/
