@@ -85,6 +85,7 @@ fn project() -> Result<(), Box<dyn std::error::Error>> {
     Settings stub::proc::StubSettings
     Adaptor:
      - stub::adaptor::StubParotAdaptor
+     - stub::adaptor::StubAsyncParotAdaptor
 Package prosa-utils\[[0-9].[0-9].[0-9]\] \(ProSA utils\)
   - tvf
     - msg::simple_string_tvf::SimpleStringTvf",
