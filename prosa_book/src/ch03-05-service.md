@@ -36,7 +36,7 @@ To start listening to a specific service, call [`add_service_proc()`](https://do
                         // Handle request from a declared service
                     }
                     InternalMsg::Response(msg) => {
-                        // Handle response if the processor is registered
+                        // Handle response to a request sent with this queue as response queue
                     },
                     InternalMsg::Error(err) => {
                         // Handle errors as if they were responses
@@ -80,30 +80,24 @@ In this case, you can declare multiple listener subtasks, each of which subscrib
         let sub_proc = self.proc.clone();
         let subtask_id = 1;
 
-        tokio::spawn(async move {
-            // Register the processor with the main task
-            sub_proc
-                .add_proc_queue(tx_queue.clone(), subtask_id)
-                .await?;
+        let subtask = tokio::spawn(async move {
+            // Register the subtask queue with the main task
+            sub_proc.add_proc_queue(tx_queue, subtask_id).await?;
 
             // Register a service for this subtask only
             sub_proc.add_service(vec![String::from("SERVICE_NAME")], subtask_id).await?;
+            // Call `sub_proc.remove_service()` with the same arguments if the service is no longer available
 
-            // ...subtask logic...
-
-            // Remove the service if it is no longer available
-            sub_proc.remove_service(vec![String::from("SERVICE_NAME")], subtask_id).await?;
-
+            // Local service table for the task
+            let mut service: Arc<ServiceTable<M>> = Default::default();
             loop {
-                // Local service table for the task
-                let service = ServiceTable::default();
                 if let Some(msg) = rx_queue.recv().await {
                     match msg {
                         InternalMsg::Request(msg) => {
                             // Handle request for this subtask
                         }
                         InternalMsg::Response(msg) => {
-                            // Handle response (must have registered the processor)
+                            // Handle response to a request sent with this subtask queue as response queue
                         },
                         InternalMsg::Error(err) => {
                             // Handle errors as if they were responses
@@ -113,13 +107,14 @@ In this case, you can declare multiple listener subtasks, each of which subscrib
                         },
                         InternalMsg::Service(table) => service = table,
                         InternalMsg::Shutdown => {
-                            self.proc.remove_proc(None).await?;
-                            return Ok(());
+                            // Remove the subtask queue and its services
+                            sub_proc.remove_proc_queue(subtask_id).await?;
+                            return Ok::<(), BusError>(());
                         }
                     }
                 }
             }
-        })
+        });
 
         loop {
             if let Some(msg) = self.internal_rx_queue.recv().await {
@@ -128,7 +123,7 @@ In this case, you can declare multiple listener subtasks, each of which subscrib
                         // Handle request from a declared service
                     }
                     InternalMsg::Response(msg) => {
-                        // Handle response if the processor is registered
+                        // Handle response to a request sent with this queue as response queue
                     },
                     InternalMsg::Error(err) => {
                         // Handle errors as if they were responses
@@ -138,6 +133,8 @@ In this case, you can declare multiple listener subtasks, each of which subscrib
                     },
                     InternalMsg::Service(table) => self.service = table,
                     InternalMsg::Shutdown => {
+                        // Wait for the subtask to process its own shutdown message
+                        subtask.await??;
                         self.proc.remove_proc(None).await?;
                         return Ok(());
                     }
@@ -152,7 +149,8 @@ In this case, you can declare multiple listener subtasks, each of which subscrib
 
 ### Single
 
-Even if your processor only sends messages, it must be registered to receive responses and errors for your requests using [`add_proc()`](https://docs.rs/prosa/latest/prosa/core/proc/struct.ProcParam.html#method.add_proc).
+Even if your processor only sends messages, register it using [`add_proc()`](https://docs.rs/prosa/latest/prosa/core/proc/struct.ProcParam.html#method.add_proc): the main task then sends it the service table and its configuration.
+Responses and errors for your requests are sent to the response queue given to [`RequestMsg::new()`](https://docs.rs/prosa/latest/prosa/core/msg/struct.RequestMsg.html#method.new), here the processor queue from [`get_service_queue()`](https://docs.rs/prosa/latest/prosa/core/proc/struct.ProcParam.html#method.get_service_queue).
 After that, you are free to call any services.
 
 ```rust,ignore
@@ -202,8 +200,6 @@ After that, you are free to call any services.
                 service.proc_queue.send(InternalMsg::Request(trans)).await?;
             }
         }
-
-        Ok(())
     }
 # }
 ```
@@ -212,6 +208,7 @@ After that, you are free to call any services.
 
 If you have multiple subtasks, each must use its own queue to ensure responses are routed to the correct subtask.
 The logic is similar to single senders, but you specify the queue when sending messages.
+`internal_run()` must keep running while its subtasks work: when it returns, the processor is removed and its runtime stops.
 
 ```rust,ignore
 # #[proc]
@@ -223,25 +220,23 @@ The logic is similar to single senders, but you specify the queue when sending m
 #     A: Adaptor + std::marker::Send + std::marker::Sync,
 # {
     async fn internal_run(&mut self) -> Result<(), Box<dyn ProcError + Send + Sync>> {
-        // Register the processor
-        self.proc.add_proc().await?;
-
         // Create a queue for subtask communication
         let (tx_queue, mut rx_queue) = tokio::sync::mpsc::channel(2048);
-        let tx_msg_queue = tx_queue.clone();
         let sub_proc = self.proc.clone();
         let subtask_id = 1;
 
-        tokio::spawn(async move {
-            // Register the processor to the main task
-            sub_proc
-                .add_proc_queue(tx_queue.clone(), subtask_id)
-                .await?;
+        let subtask = tokio::spawn(async move {
+            // Register the subtask queue to the main task
+            sub_proc.add_proc_queue(tx_queue.clone(), subtask_id).await?;
 
+            // Local service table for the subtask
+            let mut service: Arc<ServiceTable<M>> = Default::default();
             loop {
                 if let Some(msg) = rx_queue.recv().await {
                     match msg {
-                        InternalMsg::Request(msg) => todo!()
+                        InternalMsg::Request(msg) => {
+                            // No service is registered for this subtask
+                        },
                         InternalMsg::Response(msg) => {
                             // Handle response for this subtask
                         },
@@ -251,27 +246,28 @@ The logic is similar to single senders, but you specify the queue when sending m
                         InternalMsg::Config(_config) => {
                             // Reload the settings, see the processor creation chapter
                         },
-                        InternalMsg::Service(table) => self.service = table,
+                        InternalMsg::Service(table) => service = table,
                         InternalMsg::Shutdown => {
-                            self.proc.remove_proc(None).await?;
-                            return Ok(());
+                            sub_proc.remove_proc_queue(subtask_id).await?;
+                            return Ok::<(), Box<dyn ProcError + Send + Sync>>(());
                         }
                     }
                 }
-            }
 
-            // Attempt to send a message if the service is available
-            if let Some(service) = self.service.get_proc_service("SERVICE_NAME") {
-                let trans = RequestMsg::new(
-                    String::from("SERVICE_NAME"),
-                    M::default(),
-                    tx_msg_queue.clone()
-                );
-                service.proc_queue.send(InternalMsg::Request(trans)).await?;
+                // Attempt to send a message if the service is available
+                if let Some(service) = service.get_proc_service("SERVICE_NAME") {
+                    let trans = RequestMsg::new(
+                        String::from("SERVICE_NAME"),
+                        M::default(),
+                        tx_queue.clone(),
+                    );
+                    service.proc_queue.send(InternalMsg::Request(trans)).await?;
+                }
             }
-        })
+        });
 
-        Ok(())
+        // Keep the processor running until the subtask ends
+        subtask.await?
     }
 # }
 ```

@@ -36,6 +36,17 @@ Most of the time, the processor is provided as a parameter to the adaptor's cons
 It's preferable to provide a `new()` method to create your adaptor, rather than relying on [`default()`](https://doc.rust-lang.org/std/default/trait.Default.html), because `new()` gives you access to processor settings and other information.
 Additionally, `new()` can fail with a `ProcError` or a dedicated error type if the processor cannot start.
 
+Besides the processor's own adaptor trait, every processor requires its adaptor to implement the base [`Adaptor`](https://docs.rs/prosa/latest/prosa/core/adaptor/trait.Adaptor.html) trait.
+It defines methods the processor calls on its adaptor: `terminate()` when ProSA shuts down, and `reload_config()` when the configuration is loaded or reloaded (it does nothing by default).
+If your adaptor has nothing to do on shutdown, derive it:
+
+```rust,ignore
+use prosa::core::adaptor::Adaptor;
+
+#[derive(Adaptor)]
+pub struct MyAdaptor {}
+```
+
 ## Processing
 
 When you use or develop an adaptor, you need to consider that you may have to process both internal TVF request/response messages, as well as message objects intended for external systems.
@@ -71,7 +82,7 @@ where
     /// Method to process incoming requests from internal
     fn process_internal_request(&mut self, request: &M) -> ExternalObjectRequest;
 
-    /// Method to process outgoing requests to external system
+    /// Method to process incoming responses from external system
     fn process_external_response(&mut self, response: &ExternalObjectResponse) -> M;
 }
 ```
@@ -95,10 +106,13 @@ where
     /// Method to process incoming requests from external system
     fn process_external_request(&mut self, request: &ExternalObjectRequest) -> M;
 
-    /// Method to process outgoing requests to internal
+    /// Method to process incoming responses from internal
     fn process_internal_response(&mut self, response: &M) -> ExternalObjectResponse;
 }
 ```
+
+Processing methods can also return a [`MaybeAsync`](https://docs.rs/prosa/latest/prosa/core/adaptor/enum.MaybeAsync.html) value to process messages asynchronously, as [`StubAdaptor::process_request`](https://docs.rs/prosa/latest/prosa/stub/adaptor/trait.StubAdaptor.html#tymethod.process_request) does.
+The adaptor returns either `MaybeAsync::Ready` with an immediate result, or `MaybeAsync::Future` with a future that produces it (the `prosa::maybe_async!` macro builds both).
 
 ## Additional features
 
@@ -106,21 +120,14 @@ You can leverage Rust traits to enhance the adaptor specification.
 For example, you can use associated `const` values in traits, such as setting a [user agent](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/User-Agent).
 
 ```rust,ignore
+# pub struct MyAdaptor {}
+#
 pub trait MyTraitAdaptor
 {
     const USER_AGENT: &str;
 }
 
-impl<M> StubAdaptor<M> for StubParotAdaptor
-where
-    M: 'static
-        + std::marker::Send
-        + std::marker::Sync
-        + std::marker::Sized
-        + std::clone::Clone
-        + std::fmt::Debug
-        + prosa::core::msg::Tvf
-        + std::default::Default,
+impl MyTraitAdaptor for MyAdaptor
 {
     const USER_AGENT: &str = "ProSA user agent";
 }

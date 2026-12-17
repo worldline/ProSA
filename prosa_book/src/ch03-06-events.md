@@ -11,7 +11,7 @@ That's the purpose of the [`PendingMsgs`](https://docs.rs/prosa/latest/prosa/eve
 
 There are three important methods you need to use for this object:
 - [`push()`](https://docs.rs/prosa/latest/prosa/event/pending/struct.PendingMsgs.html#method.push) Add your message to be monitored for timeouts.
-- [`pull_msg()`](https://docs.rs/prosa/latest/prosa/event/pending/struct.PendingMsgs.html#method.pull) Remove your message when you have received its response and no longer need to check its timeout.
+- [`pull_msg()`](https://docs.rs/prosa/latest/prosa/event/pending/struct.PendingMsgs.html#method.pull_msg) Remove your message when you have received its response and no longer need to check its timeout.
 - [`pull()`](https://docs.rs/prosa/latest/prosa/event/pending/struct.PendingMsgs.html#method.pull) Async method to retrieve all messages that have expired (timed out).
 
 ```rust,ignore
@@ -24,12 +24,11 @@ There are three important methods you need to use for this object:
 #     A: Default + Adaptor + std::marker::Send + std::marker::Sync,
 # {
     async fn internal_run(&mut self) -> Result<(), Box<dyn ProcError + Send + Sync>> {
-        let mut adaptor = A::default();
+        let adaptor = A::default();
         self.proc.add_proc().await?;
         self.proc
             .add_service_proc(vec![String::from("PROC_TEST")])
             .await?;
-        let mut interval = time::interval(time::Duration::from_secs(4));
         let mut pending_msgs: PendingMsgs<RequestMsg<M>, M> = Default::default();
         loop {
             tokio::select! {
@@ -44,7 +43,7 @@ There are three important methods you need to use for this object:
                         InternalMsg::Response(msg) => {
                             let _enter = msg.enter_span();
                             // Try to retrieve original request; if it already timed out, this returns None
-                            let original_request: Option<RequestMsg<SimpleStringTvf>> = pending_msgs.pull_msg(msg.get_id());
+                            let original_request: Option<RequestMsg<M>> = pending_msgs.pull_msg(msg.get_id());
                             info!("Proc {} receive a response: {:?}, from original request {:?}", self.get_proc_id(), msg, original_request);
                         },
                         InternalMsg::Error(err) => {
@@ -69,6 +68,8 @@ There are three important methods you need to use for this object:
                         InternalMsg::Shutdown => {
                             adaptor.terminate();
                             warn!("The processor will shut down");
+                            self.proc.remove_proc(None).await?;
+                            return Ok(());
                         },
                     }
                 },
@@ -77,7 +78,9 @@ There are three important methods you need to use for this object:
 
                     // Return a timeout error message to the sender
                     let service_name = msg.get_service().clone();
-                    msg.return_error_to_sender(None, prosa::core::service::ServiceError::Timeout(service_name, 200)).await.unwrap();
+                    if let Err(err) = msg.return_error_to_sender(None, prosa::core::service::ServiceError::Timeout(service_name, 200)) {
+                        warn!("Failed to return the timeout error to the sender: {err}");
+                    }
                 },
             }
         }
@@ -97,7 +100,7 @@ It serves two main goals:
 All parameters for the regulator are defined in the [`new()`](https://docs.rs/prosa/latest/prosa/event/speed/struct.Regulator.html#method.new) method.
 
 Using the object is pretty simple:
-- When you send a transaction, call [`notify_send_transaction()`](https://docs.rs/prosa/latest/prosa/event/speed/struct.Regulator.html#method.notify_send_transaction). This may block your send if you exceed your allowed rate.
+- When you send a transaction, call [`notify_send_transaction()`](https://docs.rs/prosa/latest/prosa/event/speed/struct.Regulator.html#method.notify_send_transaction). This call doesn't block; it records the send for the rate and concurrency computation.
 - When you receive a transaction, call [`notify_receive_transaction()`](https://docs.rs/prosa/latest/prosa/event/speed/struct.Regulator.html#method.notify_receive_transaction), which signals possible overload at the remote, and helps prevent too many concurrent transactions.
 
 To check if you can send the next transaction, call [`tick()`](https://docs.rs/prosa/latest/prosa/event/speed/struct.Regulator.html#method.tick).
@@ -106,7 +109,8 @@ This method blocks if you need to wait, and lets you continue if you are within 
 ## Timed Queue
 
 ProSA introduced a queue system to enhance its functionality.
-While this book does not cover the standard queue (for which you can find more details in the [ProSA documentation](https://docs.rs/prosa/latest/prosa/event/queue/index.html)), it focuses on the [`Timed Queue`](file:///Users/jht/ProSA-queue/target/doc/prosa/event/queue/timed/index.html). This is a novel queuing concept designed for time-sensitive operations.
+While this book does not cover the standard queue (for which you can find more details in the [ProSA documentation](https://docs.rs/prosa/latest/prosa/event/queue/index.html)), it focuses on the [`Timed Queue`](https://docs.rs/prosa/latest/prosa/event/queue/timed/index.html). This is a novel queuing concept designed for time-sensitive operations.
+The `prosa::event::queue` module requires the `queue` feature of the `prosa` crate, which is not enabled by default.
 
 The `TimedQueue` follows an **SPMC** (**S**ingle **P**roducer, **M**ultiple **C**onsumers) model, where only the sender can enforce timeouts.
 It ensures a regular message flow, as illustrated below:

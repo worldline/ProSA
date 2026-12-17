@@ -1,6 +1,6 @@
 # TVF
 
-**T**ag **V**alue **F**ield is the internal message interface used by ProSA.
+**T**ag **V**alue **F**ormat is the internal message interface used by ProSA.
 
 It's not a full-fledged format but a [Rust trait](https://docs.rs/prosa-utils/latest/prosa_utils/msg/tvf/trait.Tvf.html) that defines what a message format should support.
 
@@ -16,9 +16,10 @@ The trait allows you to:
 - Access information from the container
 - ...
 
-Most of the time, when using a component that use TVF, you'll see a generic declaration like:
+Most of the time, when using a component that uses TVF, you'll see a generic declaration like:
 ```rust,ignore
-struct StructObject<M>
+# struct StructObject<M> { _phantom: std::marker::PhantomData<M> }
+impl<M> StructObject<M>
 where
     M: 'static
         + std::marker::Send
@@ -30,7 +31,7 @@ where
         + std::default::Default,
 {
     fn create_tvf() -> M {
-        let buffer = M::default();
+        let mut buffer = M::default();
         buffer.put_string(1, "value");
         println!("TVF contains: {buffer:?}");
         buffer
@@ -63,9 +64,11 @@ let message = tvf!(SimpleStringTvf {
 });
 ```
 
-Integer values are inferred as signed (`i64`) by default. Boolean values are stored as bytes:
-`false` becomes `0u8` and `true` becomes `1u8`. Use type suffixes or `as` casts to specify other
-types:
+Integer values are inferred as signed (`i64`) by default. A `u8` suffix gives a byte (`u8`), other
+unsigned suffixes give an unsigned (`u64`). Boolean values are stored as bytes:
+`false` becomes `0u8` and `true` becomes `1u8`. Character and byte literals (`'a'`, `b'a'`) are
+stored as bytes, and byte-string literals (`b"..."`) as `Bytes`. Use type suffixes or `as` casts
+to specify other types:
 
 ```rust,ignore
 let message = tvf!(SimpleStringTvf {
@@ -90,6 +93,10 @@ Use `as Type` to explicitly set the field type:
 | `as Bytes`    | `Bytes`         | `0x01020304 as Bytes`                   |
 | `as Date`     | `NaiveDate`     | `"1995-01-10" as Date`                  |
 | `as DateTime` | `NaiveDateTime` | `"2023-06-05 15:02:00.000" as DateTime` |
+| `as Buffer`   | TVF buffer      | `sub_message as Buffer`                 |
+
+Annotations are case-insensitive. Rust type names are accepted too (`as u32`, `as i16`, `as f32`,
+`as str`, `as NaiveDate`, ...), as well as `as Tvf` for `as Buffer`.
 
 Converting a byte-string literal with `as String` happens at compile time and fails compilation if
 the bytes are not valid UTF-8.
@@ -146,7 +153,7 @@ Lists can contain nested maps (`{ }`), and maps can contain nested lists (`[ ]`)
 
 ### Advanced usage
 
-You can define field identifier using constants or Rust expressions:
+You can define field identifiers using constants or Rust expressions:
 
 ```rust,ignore
 const MY_FIELD: usize = 1;
@@ -173,7 +180,7 @@ let message = tvf!(SimpleStringTvf {
 ```
 
 The macro `format!` can be used directly.
-Since it necessarily output a string, type annotation is not necessary when using it:
+Since it always outputs a string, type annotation is not necessary when using it:
 
 ```rust,ignore
 let message = tvf!(SimpleStringTvf {
@@ -190,19 +197,25 @@ The derives in question are:
 - `IntoTvf` to consume and convert a data type into a TVF message
 - `FromTvf` to reconstruct the data type from a TVF message
 
-Each of the TVF derives has its corresponding field trait that are also implemented allowing to construct hierarchical TVF messages through Rust's data composition:
+Each of the TVF derives also implements its corresponding field trait, allowing to construct hierarchical TVF messages through Rust's data composition:
 - `ToField` 
 - `IntoField` 
 - `FromField` 
+
+The derives come from `prosa_macros`, and the traits from `prosa_utils::msg::tvf`.
+The generated code refers to `prosa_utils::msg::tvf`, so `prosa-utils` must be a direct dependency of your crate.
 
 
 ### Basic usage
 
 You can apply the derive macros to either structures or enumerations (unions are not supported).
-By default, fields are assigned identifier in the order they are defined (1, 2, 3, ...).
+By default, fields are assigned identifiers in the order they are defined (1, 2, 3, ...).
 Those identifiers can be overridden using the `id` attribute.
 
 ```rust,ignore
+use prosa_macros::{FromTvf, IntoTvf, ToTvf};
+use prosa_utils::msg::tvf::{FromTvf, IntoTvf, ToTvf};
+
 const MY_FIELD: usize = 100;
 
 #[derive(Debug, PartialEq, Clone, FromTvf, ToTvf, IntoTvf)]
@@ -217,12 +230,14 @@ struct A {
 }
 ```
 
-When applied to an enumeration, ones have to specify the field used to encode the variant discriminant using the `tag_id` attribute.
+Structures accept no `#[tvf(...)]` attribute at type level; the type-level attributes below are for enumerations only.
+
+When applied to an enumeration, you have to specify the field used to encode the variant discriminant using the `tag_id` attribute.
 The `tag_type` attribute on the other hand is optional with the following possible values:
-- `string`
-- `byte`
-- `signed`
-- `unsigned`
+- `string` (or `str`)
+- `byte` (or `u8`)
+- `signed` (or `i64`)
+- `unsigned` (or `u64`)
 
 ```rust,ignore
 #[derive(Debug, PartialEq, Clone, FromTvf, ToTvf, IntoTvf)]
@@ -234,11 +249,12 @@ enum B {
 ```
 
 Without a `tag_type` attribute, the tag type is deduced from the integer type of the enumeration `#[repr]` (`u8` gives `byte`, other unsigned types give `unsigned`, signed types give `signed`).
-Without both, the tag type is `string`.
+Without both, or with `#[repr(u128)]`/`#[repr(i128)]`, the tag type is `string`.
 
 With a `string` tag type, a variant is tagged with its name.
 With a numeric tag type, a variant is tagged with its explicit discriminant, else the previous variant tag plus one (`0` for the first variant).
 In all cases, the `tag` attribute on a variant overrides its tag.
+The `default` attribute on a variant makes it the fallback when decoding an unknown tag (only one variant can be the default one).
 
 ```rust,ignore
 #[repr(u8)]
@@ -280,6 +296,9 @@ It is also possible to override the conversion method for a specific field using
 - `from_tvf`
 
 ```rust,ignore
+use prosa_macros::{FromTvf, IntoTvf, ToTvf};
+use prosa_utils::msg::tvf::{Tvf, TvfError};
+
 #[derive(Debug, PartialEq, FromTvf, ToTvf, IntoTvf)]
 struct E {
     #[tvf(to_tvf = "custom_to", into_tvf = "custom_into", from_tvf = "custom_from")]
@@ -300,13 +319,66 @@ fn custom_from<TVF: Tvf>(msg: &TVF, id: usize) -> Result<u32, TvfError> {
 }
 ```
 
+Other field attributes are available:
+- `default`: when the field is missing from the TVF message, use `Default::default()` instead of returning an error
+- `default = "path"`: same, with the value returned by the function at `path`
+- `flatten`: write and read the fields of the nested type directly in the parent message instead of a sub-buffer
+- `skip`: never write nor read the field; it takes its default value when decoding
+- `skip_to_tvf`: never write the field
+- `skip_from_tvf`: never read the field; it takes its default value when decoding
+- `with = "module"`: use the `to_tvf`, `into_tvf` and `from_tvf` functions of `module` (same signatures as above)
+
+A skipped field takes `Default::default()`, or the value of the `default = "path"` function if set.
+
+```rust,ignore
+use prosa_macros::{FromTvf, IntoTvf, ToTvf};
+# mod custom {
+#     use prosa_utils::msg::tvf::{Tvf, TvfError};
+#     pub fn to_tvf<TVF: Tvf>(value: &u32, id: usize, msg: &mut TVF) { msg.put_unsigned(id, *value as u64); }
+#     pub fn into_tvf<TVF: Tvf>(value: u32, id: usize, msg: &mut TVF) { msg.put_unsigned(id, value as u64); }
+#     pub fn from_tvf<TVF: Tvf>(msg: &TVF, id: usize) -> Result<u32, TvfError> { msg.get_unsigned(id).map(|value| value as u32) }
+# }
+
+#[derive(Debug, PartialEq, FromTvf, ToTvf, IntoTvf)]
+struct Header {
+    version: u8,
+}
+
+#[derive(Debug, PartialEq, FromTvf, ToTvf, IntoTvf)]
+struct G {
+    /// Fields of `Header` are stored in the message of `G` (field 1), not in a sub-buffer
+    #[tvf(flatten)]
+    header: Header,
+
+    /// Set to `0` when field 2 is missing
+    #[tvf(default)]
+    count: u32,
+
+    /// Set to `default_ratio()` when field 3 is missing
+    #[tvf(default = "default_ratio")]
+    ratio: f32,
+
+    /// Never written nor read, set to `Default::default()` when decoding
+    #[tvf(skip)]
+    cache: Option<String>,
+
+    /// Converted with the `to_tvf`, `into_tvf` and `from_tvf` functions of the module `custom`
+    #[tvf(with = "custom")]
+    scaled: u32,
+}
+
+fn default_ratio() -> f32 {
+    1.0
+}
+```
+
 
 ## Implement your own TVF
 
 If you have your own internal format, you can implement the TVF trait on your own and expose your TVF struct:
 ```rust,ignore
 impl Tvf for MyOwnTvf {
-    // All trait method must be implement here
+    // All trait methods must be implemented here
 }
 ```
 
@@ -338,7 +410,7 @@ field identifiers used by the `Tvf` trait. For an integer set, use
 
 ## Declare your custom TVF
 
-When you implement your own TVF, you need to expose it in your Cargo.toml metadata as discussed in the previous chapter.
+When you implement your own TVF, you need to expose it in your Cargo.toml metadata, as described for adaptors in [Adaptor declaration](ch02-03-declaration.md).
 
 To do this, add the following to your _Cargo.toml_ file:
 ```toml
@@ -355,5 +427,5 @@ This data must not be printed or extracted from the application to ensure securi
 
 To address this, ProSA provides the [`TvfFilter`](https://docs.rs/prosa-utils/latest/prosa_utils/msg/tvf/trait.TvfFilter.html) trait, which allows filtering and masking sensitive fields.
 
-Depending on your message, sensitive field may vary.
+Depending on your message, sensitive fields may vary.
 Since `TvfFilter` is a trait, you can implement your own filter tailored to your message format.

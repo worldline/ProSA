@@ -23,6 +23,8 @@ Some attributes are populated automatically by ProSA depending on the environmen
 - `host.arch` if detected from the compilation
 - `os.type` if the OS was detected
 - `service.version` the package version
+- `host.name` if the hostname was detected
+- `service.instance.id` from the host identifier
 
 For your logs and traces (but not metrics to avoid overloading metrics indexes), you'll find:
 - `process.creation.time`
@@ -43,7 +45,8 @@ observability:
 
 ### Stdout
 
-If you want to direct all logs to stdout, you can do something like this:
+If you want to direct all logs to stdout, you can do something like this.
+With _traces_, logs are formatted by `tracing`, which gives a richer output:
 ```yaml
 observability:
   level: debug
@@ -55,7 +58,7 @@ observability:
       level: debug
 ```
 
-If you use `tracing`, you will get richer log output compared to `log`:
+With _logs_, logs are written by the OpenTelemetry stdout exporter:
 ```yaml
 observability:
   level: debug
@@ -92,6 +95,8 @@ observability:
     otlp:
       endpoint: "grpc://localhost:4317"
 ```
+
+Each `otlp` exporter also accepts a `timeout_sec` parameter to set the export timeout in seconds.
 
 If you specify _traces_, only _traces_ (including _logs_) will be sent.
 To send _logs_ separately, use the **logs**:
@@ -198,8 +203,8 @@ observability:
   level: debug
 ```
 
-> You also need to enable the `prometheus` feature for ProSA. No additional Prometheus
-> configuration is required.
+> The `prometheus` feature of ProSA is enabled by default (enable it if you disable default
+> features). No additional Prometheus configuration is required.
 
 Only the `/metrics` path returns metrics. Other paths do not expose the Prometheus registry.
 

@@ -68,6 +68,7 @@ Processors communicate exclusively through the Main bus using **internal message
 | `Request` | Send a transaction to a service for processing |
 | `Response` | Return the result of a processed request |
 | `Error` | Return an error for a request (timeout, unreachable, protocol error) |
+| `Config` | Provide the ProSA configuration to the processor when it registers and when its configuration is reloaded with changes |
 | `Service` | Update the processor's copy of the service table |
 | `Shutdown` | Ask the processor to stop gracefully |
 
@@ -79,7 +80,7 @@ An **Adaptor** is the bridge between a processor and the outside world. It handl
 - **Initialization**: setting up connections and resources when the processor starts
 - **Termination**: cleaning up when the processor shuts down
 
-Each processor handle their adaptor as they wish. The adaptor is defined as a trait, so different protocol implementations can be swapped in without changing the processor logic.
+Each processor handles its adaptor as it wishes. The adaptor is defined as a trait, so different protocol implementations can be swapped in without changing the processor logic.
 
 Adaptors can return values either synchronously or asynchronously using the [`MaybeAsync`](https://docs.rs/prosa/latest/prosa/core/adaptor/enum.MaybeAsync.html) enum.
 
