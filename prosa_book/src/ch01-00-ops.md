@@ -12,7 +12,7 @@ flowchart LR
     proc1(Processor/Adaptor 1)
     proc2(Processor/Adaptor 2)
     proc3(Processor/Adaptor 3)
-    procn(Processor/ADaptor N)
+    procn(Processor/Adaptor N)
     prosa((ProSA))
     proc1 & proc3 <--> prosa
     prosa <--> proc2 & procn
@@ -26,7 +26,7 @@ Every processor and its adaptor have a role. For example:
 - Websocket client
 - Etc.
 
-Each processor and adaptor has its own configuration to define connection adresses, timers and so on.
+Each processor and adaptor has its own configuration to define connection addresses, timers and so on.
 
 Every processor communicates through an internal bus.
 The goal of this bus is to facilitate transaction flow between processors with different routing configurations.

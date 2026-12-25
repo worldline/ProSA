@@ -70,13 +70,14 @@ The automaton can create any object it needs; just remember it captures owned va
 
 The [`Apn`](https://docs.rs/prosa/latest/prosa/core/apn/struct.Apn.html) handle exposes two methods:
 
-- [`call()`](https://docs.rs/prosa/latest/prosa/core/apn/struct.Apn.html#method.call) — sub-call a service; not individually timed out, it is bounded only by the APN's overall timeout budget.
+- [`call()`](https://docs.rs/prosa/latest/prosa/core/apn/struct.Apn.html#method.call) — sub-call a service; not individually timed out, it is bounded only by the APN's overall timeout budget. When that budget runs out, the automaton is cancelled and a `ServiceError::Timeout` is sent to the original caller.
 - [`call_with_timeout()`](https://docs.rs/prosa/latest/prosa/core/apn/struct.Apn.html#method.call_with_timeout) — sub-call with an explicit timeout for that one call.
 
 Both return `Result<ResponseMsg<M>, ServiceError>` — take the data out of the response to use it — so failures are handled with ordinary `?` / `match`:
 
-- `ServiceError::UnableToReachService` — the service isn't in the table, or the send failed.
-- `ServiceError::Timeout` — the service didn't respond within the timeout.
+- `ServiceError::UnableToReachService` — the service isn't in the table, the send failed, or the response channel was dropped without a reply.
+- `ServiceError::Timeout` — with `call_with_timeout()`, the service didn't respond within that call's timeout.
+- `ServiceError::ProtocolError` — the reply was neither a response nor an error.
 - Any error returned by the sub-called service is forwarded as-is.
 
 Each sub-call gets its own dedicated response channel, so a reply can never be mistaken for another call's. Sub-call traces are nested under the original request's span, so a full APN flow shows up as a single trace tree.

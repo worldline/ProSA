@@ -28,12 +28,12 @@ F S   PID  PPID  PGID %MEM   RSS   RSZ %CPU     TIME CMD                        
 ## Processors threads
 
 Processors, by default, use a [single-threaded Tokio runtime](https://docs.rs/tokio/latest/tokio/runtime/index.html#current-thread-runtime-behavior-at-the-time-of-writing).
-Having a seperate runtime avoids any interference between processors.
+Having a separate runtime avoids any interference between processors.
 
 Most of the time, having only one thread per processor is sufficient.
-However, the behavior can be changed by implementing the [`get_proc_threads()`](https://docs.rs/prosa/latest/prosa/core/proc/trait.Proc.html#tymethod.get_proc_threads) method of the Proc trait.
+However, the behavior can be changed by implementing the [`get_proc_threads()`](https://docs.rs/prosa/latest/prosa/core/proc/trait.Proc.html#method.get_proc_threads) method of the Proc trait.
 
-This method return `1` indicating that your processor will spawn a runtime with a single thread.
+This method returns `1` by default, indicating that your processor will spawn a runtime with a single thread.
 
 If you wish for your processor to run on the main runtime, you can return `0`.
 

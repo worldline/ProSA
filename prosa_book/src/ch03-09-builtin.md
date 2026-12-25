@@ -12,18 +12,18 @@ The injector processor sends transactions to a target service at a regulated spe
 2. Calls the adaptor's `build_transaction()` to create a message
 3. Sends the message to the target service at a controlled rate
 4. Receives responses and calls the adaptor's `process_response()`
-5. Handles errors: timeouts and unreachable services trigger a cooldown; other errors stop the processor
+5. Handles errors: a `Timeout` triggers a cooldown of the duration carried by the error, an `UnableToReachService` a cooldown of `timeout_threshold`; other errors are returned by the processor, which restarts after its restart delay
 
 ### Settings
 
 Configure the injector through `InjSettings` in your YAML:
 
 ```yaml
-inj-1:
+inj_1:
   service_name: "MY_SERVICE"  # Target service name to inject into
   max_speed: 5.0              # Maximum transactions per second (default: 5.0)
   timeout_threshold:
-    secs: 10                  # Cooldown duration on timeout/unreachable (default: 10s)
+    secs: 10                  # Regulator response-time threshold and cooldown on unreachable service (default: 10s)
     nanos: 0
   max_concurrents_send: 1     # Max parallel transactions (default: 1)
   speed_interval: 15          # Number of samples for speed calculation (default: 15)
@@ -106,7 +106,7 @@ The stub processor responds to incoming requests. It is useful for **mocking ser
 Configure the stub through `StubSettings` in your YAML:
 
 ```yaml
-stub-1:
+stub_1:
   service_names:
     - "MY_SERVICE"
     - "ANOTHER_SERVICE"
@@ -207,12 +207,12 @@ The injector and stub pair is ideal for validating your ProSA setup. Wire them t
 
 ```yaml
 # Stub responds to "TEST_SERVICE"
-stub-1:
+stub_1:
   service_names:
     - "TEST_SERVICE"
 
 # Injector sends to "TEST_SERVICE"
-inj-1:
+inj_1:
   service_name: "TEST_SERVICE"
   max_speed: 10.0
 ```

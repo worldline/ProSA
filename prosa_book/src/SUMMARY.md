@@ -15,9 +15,8 @@
   - [Monitoring](ch01-03-monitoring.md)
   - [Puppet](ch01-04-puppet.md)
   - [Cloud](ch01-05-cloud.md)
-    - [GCP - Cloud Run](ch01-05-01-gcp-cloud_run.md)
-    - [Clever Cloud](ch01-05-02-clever_cloud.md)
   - [Putting It All Together](ch01-06-sumup.md)
+  - [Lifecycle and Security](ch01-07-lifecycle.md)
 
 - [Adaptor](ch02-00-adaptor.md)
   - [TVF](ch02-01-tvf.md)

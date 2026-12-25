@@ -4,8 +4,8 @@ When making production grade application, error handling is really important.
 It is out of the question for the application to crash on an unhandled error.
 And even in such occurrence, it is mandatory to have logs about the root cause of such crash.
 
-If there is one advice that we learn implementing ProSA is to avoid using any method that can result in a panic (such as `.unwrap()`) and prefer handling every error correctly.
-Errors should be forwarded to the caller, transformed into an other error type using the `From` trait or handled properly when encountered.
+If there is one piece of advice we learned implementing ProSA, it is to avoid using any method that can result in a panic (such as `.unwrap()`) and prefer handling every error correctly.
+Errors should be forwarded to the caller, transformed into another error type using the `From` trait or handled properly when encountered.
 
 ```rust,ignore
 use thiserror::Error;
@@ -62,13 +62,32 @@ It's a trait that you need to implement to be usable for your processor.
 By default, it already implements some of the default error types.
 
 But when you implement your processor, a good practice is to define your own specific error with [thiserror](https://docs.rs/thiserror/latest/thiserror/).
-Following that, you can implement the [prosa::proc::ProcError](https://docs.rs/prosa/latest/prosa/core/proc/trait.ProcError.html) trait.
+Following that, you can implement the [prosa::core::error::ProcError](https://docs.rs/prosa/latest/prosa/core/error/trait.ProcError.html) trait.
 
 ## Processor restart
 
 Processors have an internal feature to automatically restart if the ProcError is recoverable.
 It means that the error is transient and the processor can be restarted.
 
-The processor will wait a bit and then try to reestablish the communication. On every error occurrence, the wait delay will increase until a maximum wait time is reached.
+Before restarting, the processor waits for the current restart delay plus the error's `recovery_duration()`.
+The restart delay starts at `proc_restart_duration_period` (see [Processor settings](ch03-01-settings.md)) and increases on every new error, roughly doubling, until it reaches `proc_max_restart_period`.
+The delay is kept for the whole life of the processor: it is not reset after a successful restart.
 
-[^soa]: Service Oriented Architecure. There is a lot of good lecture about Microservice resilience that is useful when you want to implement properly a service.
+A restart calls `internal_run` again on the same processor object, so it registers again with `add_proc` like on its first start.
+
+## Panics
+
+Each processor runs on its own thread and Tokio runtime (or as its own task on the main runtime when configured with 0 threads), so a panic stops only the processor where it happens. The rest of ProSA keeps running.
+
+A panicking processor is not restarted: only errors returned as a `ProcError` trigger the restart mechanism.
+The main task is not notified either. The processor stays in the service table until the main task fails to send it a service table or configuration update, and requests sent to its services fail in the meantime.
+The panic message is only written to the standard error output, not to the ProSA logs or traces.
+
+A panic in a task spawned by your processor is only detected if you await its `JoinHandle`: you then get a `tokio::task::JoinError`, which is not recoverable.
+If you drop the handle, the panic goes unnoticed and the processor keeps running without that task.
+
+This is why you should avoid methods that can panic, such as `.unwrap()`, on runtime paths, and return errors instead.
+
+If you set `panic = "abort"` in your release profile, any panic stops the whole process.
+
+[^soa]: Service Oriented Architecture. There is a lot of good reading about microservice resilience that is useful when you want to implement a service properly.

@@ -8,15 +8,10 @@ When you create an adaptor, you may want to generate custom metrics, traces or l
 
 It is important to understand how to implement these features within ProSA, as ProSA handles much of the integration for you.
 
-For convenience, ProSA re-exports the OpenTelemetry items (`KeyValue`, `metrics`, ...) and the `tracing` macros (`info!`, `debug!`, ...), so for most adaptors you don't need to add any dependency:
+ProSA re-exports the OpenTelemetry API as `prosa::otel` and `tracing` as `prosa::tracing`, so you don't need to add OpenTelemetry or `tracing` dependencies:
 ```rust,ignore
 use prosa::otel::{KeyValue, metrics};
 use prosa::tracing::{debug, error, info, trace, warn};
-```
-
-If you need types that aren't re-exported, add the OpenTelemetry dependency to your project (keep the version aligned with ProSA):
-```toml
-opentelemetry = { version = "0.32", features = ["metrics", "trace", "logs"] }
 ```
 
 ## Metrics
@@ -28,9 +23,12 @@ A meter is created from the [main task](https://docs.rs/prosa/latest/prosa/core/
 You create your metrics using this meter object.
 
 ```rust,ignore
+# use prosa::core::msg::Tvf;
+# use prosa::otel::KeyValue;
+#
 fn create_metrics<M>(proc_param: prosa::core::proc::ProcParam<M>)
 where
-  M: Sized + Clone + Tvf,
+  M: Sized + Clone + std::fmt::Debug + Tvf + Default + 'static + Send + Sync,
 {
   // Get a meter to create your metrics
   let meter = proc_param.meter("prosa_metric_name");
@@ -54,9 +52,12 @@ where
 
 If you want to create asynchronous metrics with regular updates, for example triggered by messages, you can do:
 ```rust,ignore
+# use prosa::core::msg::Tvf;
+# use prosa::otel::KeyValue;
+#
 fn create_async_metrics<M>(proc_param: prosa::core::proc::ProcParam<M>) -> tokio::sync::watch::Sender<u64>
 where
-  M: Sized + Clone + Tvf,
+  M: Sized + Clone + std::fmt::Debug + Tvf + Default + 'static + Send + Sync,
 {
   // Get a meter to create your metrics
   let meter = proc_param.meter("prosa_async_metric_name");
@@ -75,7 +76,7 @@ where
         ],
       );
 
-      // You can call `observe()` multiple time if you have metrics with different labels
+      // You can call `observe()` multiple times if you have metrics with different labels
     })
     .build();
 
@@ -94,21 +95,25 @@ If you package ProSA with cargo-prosa, traces are automatically configured.
 If you want to set it up manually in your Observability setting, use the [`tracing_init()`](https://docs.rs/prosa-utils/latest/prosa_utils/config/observability/struct.Observability.html#method.tracing_init) method.
 
 Once tracing is configured, you can use the [Tracing](https://docs.rs/tracing/latest/tracing/) crate anywhere in your code.
-Tracing create spans and send them automatically to the configured [tracing endpoint](ch01-02-01-observability.html#opentelemetry) or to [stdout](ch01-02-01-observability.html#stdout).
+Tracing creates spans and sends them automatically to the configured [tracing endpoint](ch01-02-01-observability.html#opentelemetry) or to [stdout](ch01-02-01-observability.html#stdout).
 
-Traces is also deeply integrated into ProSA's internal [messaging](https://docs.rs/prosa/latest/prosa/core/msg/trait.Msg.html).
-ProSA messages (which inplement the `prosa::core::msg::Msg` trait) have an internal span that represents the flow of a message through ProSA services.
+Tracing is also deeply integrated into ProSA's internal [messaging](https://docs.rs/prosa/latest/prosa/core/msg/trait.Msg.html).
+ProSA messages (which implement the `prosa::core::msg::Msg` trait) have an internal span that represents the flow of a message through ProSA services.
+This span starts when the message is created, and closes when the span of the message is dropped.
 
 ```rust,ignore
-fn process_prosa_msg<M>(msg: prosa::core::msg::Msg<M>)
+# use prosa::core::msg::Tvf;
+#
+fn process_prosa_msg<T, M>(msg: T)
 where
   M: Sized + Clone + Tvf,
+  T: prosa::core::msg::Msg<M> + std::fmt::Debug,
 {
-  // Enter the span: record the begin time
-  // When it drop at the end of function, it end the span.
+  // Enter the span of the message: events emitted while the guard is alive are attached to it.
+  // When the guard is dropped at the end of the function, it exits the span (without closing it).
   let _enter = msg.enter_span();
 
-  tracing::info!("Add an info with the message to the entered span: {msg:?}");
+  prosa::tracing::info!("Add an info with the message to the entered span: {msg:?}");
 
   let msg_span = msg.get_span();
   // You can also retrieve the span of the message if you want to link it to something else.
@@ -120,11 +125,12 @@ where
 With traces, standalone logs are often less useful, since events are better attached to spans, making it easier to know which transaction produced a given log message.
 
 However, if you want to log messages, you can use the [log](https://docs.rs/log/latest/log/) crate.
-Like tracing, logging is provisioned automatically with ProSA.
+ProSA doesn't re-export it, so add `log` as a dependency of your project.
+Like tracing, logging is provisioned automatically with ProSA: `log` records are forwarded as tracing events.
 
 ```rust,ignore
-log::info!("Generate an info log (will not be attached to a trace)");
+log::info!("Generate an info log");
 ```
 
-If you configure traces, your logs will automatically be included as part of the traces.
-This behavior is inherent to how OpenTelemetry tracing works.
+Like any tracing event, these records are attached to the current span, so if you configure traces, your logs are included as part of the traces.
+The [`logs` settings](ch01-02-01-observability.md#settings) (OpenTelemetry logs exporter) are only used when no `traces` section is configured.

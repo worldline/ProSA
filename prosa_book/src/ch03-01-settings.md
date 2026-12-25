@@ -26,16 +26,24 @@ If the processor section has `adaptor_config_path`, `ProsaConfig` also loads tha
 To create a processor settings, declare a `struct` and use the [`proc_settings`](https://docs.rs/prosa/latest/prosa/core/proc/attr.proc_settings.html) macro.
 This macro adds necessary members to your struct and implements the [`ProcSettings`](https://docs.rs/prosa/latest/prosa/core/proc/trait.ProcSettings.html) trait for you.
 
-> From these additional members, you will be able to obtain your adapter configuration and processor restart policy.
+> From these additional members, you will be able to obtain your adaptor configuration and processor restart policy.
 
 You can specify them as configurations for your processor like this:
 ```yaml
 proc:
     adaptor_config_path: /etc/adaptor_path.yaml
-    proc_restart_duration_period: 50
+    proc_restart_duration_period:
+        secs: 0
+        nanos: 50000000
     proc_max_restart_period: 300
     my_param: "test"
 ```
+
+- `adaptor_config_path`: path of the adaptor configuration file.
+- `proc_restart_duration_period`: initial wait before restarting the processor after a recoverable error, given as `secs` and `nanos` (default 50 ms).
+- `proc_max_restart_period`: wait, in seconds, after which the restart delay stops increasing (default 300).
+
+See [Processor restart](ch03-04-error.md#processor-restart) for how these values are used.
 
 And declare your settings like this in Rust:
 ```rust,ignore

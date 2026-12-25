@@ -9,7 +9,6 @@ To know more, refer to the processor you use to know which metrics they expose.
 They should export [metrics](ch02-04-observability.md#metrics).
 
 But ProSA has also its own metrics to have a global view of what's running.
-This generic dashboard will be available soon from Grafana if you want to import it.
 
 ### Graphical representation
 
@@ -40,7 +39,7 @@ It provides 2 `type` of metrics:
 - `virtual` for virtual RAM used
 - `physical` for physical RAM used
 
-> To have system metrics, you need to enable the feature `system-metrics` for ProSA.
+> System metrics come from the `system-metrics` feature of ProSA, enabled by default (enable it if you disable default features).
 
 ## Traces
 
