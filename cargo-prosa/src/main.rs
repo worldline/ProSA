@@ -72,7 +72,7 @@ where
 
         tera_build.render_to(RENDER_FILENAME, ctx, file)
     }
-    inner(fs::File::create(&path).map_err(tera::Error::io_error)?, ctx)
+    inner(fs::File::create(&path)?, ctx)
 }
 
 /// Function to render jinja build.rs file into prosa project
@@ -90,7 +90,7 @@ where
 
         tera_build.render_to(RENDER_FILENAME, ctx, file)
     }
-    inner(fs::File::create(&path).map_err(tera::Error::io_error)?, ctx)
+    inner(fs::File::create(&path)?, ctx)
 }
 
 /// Function to initiate ProSA project file (or update them if existing)
@@ -364,7 +364,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     args.push(name);
                     j2_context.insert("name", name);
                 } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    j2_context.insert("name", &tera::Value::String(name.into()));
+                    j2_context.insert("name", name);
                 }
 
                 j2_context.insert("deb_pkg", &matches.get_flag("deb"));

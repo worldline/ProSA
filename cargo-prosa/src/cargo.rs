@@ -248,11 +248,11 @@ impl PackageMetadata {
     /// Getter of the targets for a specific `kind` (bin, custom-build)
     pub fn get_targets(&self, kind: &str) -> Option<Vec<String>> {
         if let Some(targets) = &self.targets {
-            let kind_tera_value = tera::Value::String(kind.to_string());
+            let kind_value = serde_json::Value::from(kind);
             let mut binary_targets = Vec::new();
             for target in targets {
                 if let Some(kinds) = target.get("kind").and_then(|k| k.as_array())
-                    && kinds.contains(&kind_tera_value)
+                    && kinds.contains(&kind_value)
                     && let Some(name) = target.get("name").and_then(|k| k.as_str())
                 {
                     binary_targets.push(name.to_string());
