@@ -5,7 +5,7 @@
 //! manual state machine over the processor loop.
 //!
 //! An APN is launched with [`RequestMsg::apn`](crate::core::msg::RequestMsg::apn): it spawns the
-//! automaton on a Tokio task, handing it an [`Apn`](crate::core::apn::Apn) handle plus the request's
+//! automaton on a Tokio task, handing it an [`Apn`] handle plus the request's
 //! service name and data. The automaton issues sub-calls with [`Apn::call`](crate::core::apn::Apn::call),
 //! branches on their results, and returns the final `M`; the APN sends that result back to the original
 //! caller on the request's response queue. The processor loop is **not blocked**.
