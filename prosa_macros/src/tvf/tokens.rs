@@ -3,7 +3,7 @@ use crate::tvf::{
     expr::*,
     parse_value::{convert_value_to_string, parse_date, parse_datetime, parse_float, parse_int},
 };
-use chrono::{Datelike, NaiveDate, NaiveDateTime};
+use jiff::civil::{Date, DateTime};
 use proc_macro2::TokenStream;
 use quote::{ToTokens, quote};
 
@@ -190,20 +190,28 @@ impl Modifier {
 }
 
 /// Write tokens to generate the given date
-fn date_to_tokens(date: NaiveDate) -> TokenStream {
+fn date_to_tokens(date: Date) -> TokenStream {
     let year = date.year();
     let month = date.month();
     let day = date.day();
+    // The date was already validated at compile time, so `constant` cannot panic
     quote! [
-        __chrono::NaiveDate::from_ymd_opt( #year, #month, #day ).unwrap()
+        __jiff::Date::constant( #year, #month, #day )
     ]
 }
 
 /// Write tokens to generate the given datetime
-fn datetime_to_tokens(datetime: NaiveDateTime) -> TokenStream {
-    let msecs = datetime.and_utc().timestamp_millis();
+fn datetime_to_tokens(datetime: DateTime) -> TokenStream {
+    let year = datetime.year();
+    let month = datetime.month();
+    let day = datetime.day();
+    let hour = datetime.hour();
+    let minute = datetime.minute();
+    let second = datetime.second();
+    let subsec_nanosecond = datetime.subsec_nanosecond();
+    // The datetime was already validated at compile time, so `constant` cannot panic
     quote! [
-        __chrono::DateTime::from_timestamp_millis(#msecs).unwrap().naive_utc()
+        __jiff::DateTime::constant( #year, #month, #day, #hour, #minute, #second, #subsec_nanosecond )
     ]
 }
 

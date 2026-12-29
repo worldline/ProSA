@@ -5,7 +5,7 @@ use std::{
 };
 
 use clap::ArgMatches;
-use tera::Tera;
+use tera::{Tera, TeraResult};
 use toml_edit::DocumentMut;
 
 use crate::cargo::CargoMetadata;
@@ -164,7 +164,7 @@ impl InstanceInstall {
         format!("com.prosa.{}.plist", self.name)
     }
 
-    fn create_service_file(&self) -> tera::Result<()> {
+    fn create_service_file(&self) -> TeraResult<()> {
         let service_name = self.get_service_filename();
         let service_path = self.get_install_service_path();
         let service_file_path = service_path.join(&service_name);

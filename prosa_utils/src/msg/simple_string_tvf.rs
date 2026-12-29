@@ -4,7 +4,7 @@ use crate::{
     hash::IntHashMap,
     msg::{
         bytes::Bytes,
-        chrono::{NaiveDate, NaiveDateTime},
+        jiff::civil::{Date, DateTime},
         tvf::{Tvf, TvfError},
     },
 };
@@ -136,9 +136,9 @@ impl Tvf for SimpleStringTvf {
         }
     }
 
-    fn get_date(&self, id: usize) -> Result<NaiveDate, TvfError> {
+    fn get_date(&self, id: usize) -> Result<Date, TvfError> {
         match self.fields.get(&id) {
-            Some(str_value) => match NaiveDate::parse_from_str(str_value, SIMPLE_DATE_FMT) {
+            Some(str_value) => match Date::strptime(SIMPLE_DATE_FMT, str_value) {
                 Ok(d) => Ok(d),
                 Err(e) => Err(TvfError::ConvertionError(e.to_string())),
             },
@@ -146,14 +146,12 @@ impl Tvf for SimpleStringTvf {
         }
     }
 
-    fn get_datetime(&self, id: usize) -> Result<NaiveDateTime, TvfError> {
+    fn get_datetime(&self, id: usize) -> Result<DateTime, TvfError> {
         match self.fields.get(&id) {
-            Some(str_value) => {
-                match NaiveDateTime::parse_from_str(str_value, SIMPLE_DATETIME_FMT) {
-                    Ok(d) => Ok(d),
-                    Err(e) => Err(TvfError::ConvertionError(e.to_string())),
-                }
-            }
+            Some(str_value) => match DateTime::strptime(SIMPLE_DATETIME_FMT, str_value) {
+                Ok(d) => Ok(d),
+                Err(e) => Err(TvfError::ConvertionError(e.to_string())),
+            },
             None => Err(TvfError::FieldNotFound(id)),
         }
     }
@@ -188,14 +186,14 @@ impl Tvf for SimpleStringTvf {
         self.fields.insert(id, s);
     }
 
-    fn put_date(&mut self, id: usize, date: chrono::NaiveDate) {
+    fn put_date(&mut self, id: usize, date: Date) {
         self.fields
-            .insert(id, date.format(SIMPLE_DATE_FMT).to_string());
+            .insert(id, date.strftime(SIMPLE_DATE_FMT).to_string());
     }
 
-    fn put_datetime(&mut self, id: usize, datetime: chrono::NaiveDateTime) {
+    fn put_datetime(&mut self, id: usize, datetime: DateTime) {
         self.fields
-            .insert(id, datetime.format(SIMPLE_DATETIME_FMT).to_string());
+            .insert(id, datetime.strftime(SIMPLE_DATETIME_FMT).to_string());
     }
 }
 
@@ -273,16 +271,10 @@ mod tests {
             7,
             Bytes::from(hex::decode("aabb77ff").expect("Hexadecimal should be decode")),
         );
-        tvf.put_date(
-            8,
-            NaiveDate::from_ymd_opt(2023, 6, 5).expect("NaiveDate should be build"),
-        );
+        tvf.put_date(8, Date::new(2023, 6, 5).expect("Date should be build"));
         tvf.put_datetime(
             9,
-            NaiveDate::from_ymd_opt(2023, 6, 5)
-                .expect("NaiveDate should be build")
-                .and_hms_opt(15, 2, 0)
-                .expect("NaiveDateTime should be build"),
+            DateTime::new(2023, 6, 5, 15, 2, 0, 0).expect("DateTime should be build"),
         );
         tvf.put_buffer(10, sub_buffer.clone());
         assert_eq!(Err(TvfError::TypeMismatch), tvf.get_unsigned(2));
@@ -292,13 +284,13 @@ mod tests {
         assert_eq!(Err(TvfError::TypeMismatch), tvf.get_bytes(2));
         assert_eq!(
             Err(TvfError::ConvertionError(
-                "input contains invalid characters".to_string()
+                "strptime parsing failed: %Y failed: failed to parse year: invalid number, no digits found".to_string()
             )),
             tvf.get_date(2)
         );
         assert_eq!(
             Err(TvfError::ConvertionError(
-                "input contains invalid characters".to_string()
+                "strptime parsing failed: %Y failed: failed to parse year: invalid number, no digits found".to_string()
             )),
             tvf.get_datetime(2)
         );
@@ -319,14 +311,13 @@ mod tests {
             tvf.get_bytes(7)
         );
         assert_eq!(
-            Ok(NaiveDate::parse_from_str("2023-06-05", SIMPLE_DATE_FMT)
-                .expect("NaiveDate should be build")),
+            Ok(Date::strptime(SIMPLE_DATE_FMT, "2023-06-05").expect("Date should be build")),
             tvf.get_date(8)
         );
         assert_eq!(
             Ok(
-                NaiveDateTime::parse_from_str("2023-06-05T15:02:00", SIMPLE_DATETIME_FMT)
-                    .expect("NaiveDateTime should be build")
+                DateTime::strptime(SIMPLE_DATETIME_FMT, "2023-06-05T15:02:00")
+                    .expect("DateTime should be build")
             ),
             tvf.get_datetime(9)
         );

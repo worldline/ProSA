@@ -88,8 +88,8 @@ Use `as Type` to explicitly set the field type:
 | `as Byte`     | `u8`            | `22 as Byte`                            |
 | `as String`   | `String`        | `b"UTF-8 bytes" as String`              |
 | `as Bytes`    | `Bytes`         | `0x01020304 as Bytes`                   |
-| `as Date`     | `NaiveDate`     | `"1995-01-10" as Date`                  |
-| `as DateTime` | `NaiveDateTime` | `"2023-06-05 15:02:00.000" as DateTime` |
+| `as Date`     | `Date`          | `"1995-01-10" as Date`                  |
+| `as DateTime` | `DateTime`      | `"2023-06-05 15:02:00.000" as DateTime` |
 
 Converting a byte-string literal with `as String` happens at compile time and fails compilation if
 the bytes are not valid UTF-8.

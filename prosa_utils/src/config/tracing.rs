@@ -8,6 +8,7 @@ use serde::de::Unexpected;
 use serde::de::Visitor;
 use std::collections::HashMap;
 use std::fmt;
+use std::str::FromStr;
 use std::sync::{Arc, RwLock};
 use tracing_core::Event;
 use tracing_core::Metadata;
@@ -64,12 +65,22 @@ impl From<TelemetryLevel> for &str {
 impl TryFrom<&str> for TelemetryLevel {
     type Error = ConfigError;
 
+    #[inline]
     fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::from_str(value)
+    }
+}
+
+impl FromStr for TelemetryLevel {
+    type Err = ConfigError;
+
+    #[rustfmt::skip]
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value.to_lowercase().as_str() {
-            "off" => Ok(TelemetryLevel::OFF),
+            "off"   => Ok(TelemetryLevel::OFF  ),
             "error" => Ok(TelemetryLevel::ERROR),
-            "warn" => Ok(TelemetryLevel::WARN),
-            "info" => Ok(TelemetryLevel::INFO),
+            "warn"  => Ok(TelemetryLevel::WARN ),
+            "info"  => Ok(TelemetryLevel::INFO ),
             "debug" => Ok(TelemetryLevel::DEBUG),
             "trace" => Ok(TelemetryLevel::TRACE),
             _ => Err(ConfigError::WrongValue(
